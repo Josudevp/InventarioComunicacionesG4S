@@ -25,7 +25,7 @@
             <h2 id="confirm-title">Confirmar acción</h2>
             <p id="confirm-message"></p>
             <label id="confirm-reason-field" class="confirm-reason-field" for="confirm-reason" hidden>
-                Justificación de la anulación
+                <span id="confirm-reason-label">Justificación de la anulación</span>
                 <textarea id="confirm-reason" rows="4" maxlength="500" placeholder="Describe por qué se anula este registro" aria-describedby="confirm-reason-error"></textarea>
                 <small id="confirm-reason-error" class="confirm-reason-error" hidden>La justificación es obligatoria.</small>
             </label>
@@ -648,14 +648,47 @@
                             </div>
                         </div>
                 </section>
+                <section class="dashboard-panel capmovil-history-panel">
+                    <div class="capmovil-panel-heading"><div><h3>Historial de retornos</h3><p>Busca equipos que ya regresaron, sus fechas de salida y retorno, y el motivo de envío.</p></div></div>
+                    <label class="cap-cycle-search" for="cap-cycle-search">Buscar por modelo, IMEI o motivo
+                        <input id="cap-cycle-search" type="search" placeholder="Ej. MOTO G23, IMEI o pantalla rota" autocomplete="off">
+                    </label>
+                    <div class="history-filter-toolbar">
+                        <span id="cap-cycle-filter-summary">Filtra seleccionando una o varias opciones por columna</span>
+                        <div>
+                            <button type="button" class="btn-secondary history-clear-column-filters" id="cap-cycle-clear-filters" hidden><i class="fa-solid fa-filter-circle-xmark" aria-hidden="true"></i> Limpiar filtros</button>
+                            <button type="button" class="btn-secondary" id="btn-cap-cycle-cleanup" data-admin-only hidden><i class="fa-solid fa-trash" aria-hidden="true"></i> Eliminar retornos sin IMEI</button>
+                        </div>
+                    </div>
+                    <p id="cap-cycle-pagination-summary" class="insight-panel-help" aria-live="polite">Cargando retornos...</p>
+                    <div class="catalog-table-wrap"><table class="catalog-table insight-table"><thead><tr>
+                        <th><div class="history-heading">Modelo<button type="button" class="history-filter-trigger" data-cap-cycle-filter-trigger="modelo" aria-label="Filtrar por modelo" aria-haspopup="dialog"><i class="fa-solid fa-filter" aria-hidden="true"></i></button></div></th>
+                        <th><div class="history-heading">IMEI<button type="button" class="history-filter-trigger" data-cap-cycle-filter-trigger="imei" aria-label="Filtrar por IMEI" aria-haspopup="dialog"><i class="fa-solid fa-filter" aria-hidden="true"></i></button></div></th>
+                        <th><div class="history-heading">Enviado<button type="button" class="history-filter-trigger" data-cap-cycle-filter-trigger="envio" aria-label="Filtrar por fecha de envío" aria-haspopup="dialog"><i class="fa-solid fa-filter" aria-hidden="true"></i></button></div></th>
+                        <th><div class="history-heading">Retorno<button type="button" class="history-filter-trigger" data-cap-cycle-filter-trigger="retorno" aria-label="Filtrar por fecha de retorno" aria-haspopup="dialog"><i class="fa-solid fa-filter" aria-hidden="true"></i></button></div></th>
+                        <th><div class="history-heading">Motivo de salida<button type="button" class="history-filter-trigger" data-cap-cycle-filter-trigger="motivo" aria-label="Filtrar por motivo de salida" aria-haspopup="dialog"><i class="fa-solid fa-filter" aria-hidden="true"></i></button></div></th>
+                        <th><div class="history-heading">Días<button type="button" class="history-filter-trigger" data-cap-cycle-filter-trigger="dias" aria-label="Filtrar por días de retorno" aria-haspopup="dialog"><i class="fa-solid fa-filter" aria-hidden="true"></i></button></div></th>
+                    </tr></thead><tbody id="cap-cycle-history-body"><tr><td colspan="6">Cargando...</td></tr></tbody></table></div>
+                    <div class="cap-pagination" aria-label="Paginación del historial CAPMOVIL">
+                        <span id="cap-cycle-pagination-pages" class="cap-pagination-pages">Página 1 de 1</span>
+                        <div>
+                            <button type="button" class="btn-secondary cap-pagination-button" id="cap-cycle-pagination-prev" disabled><i class="fa-solid fa-chevron-left" aria-hidden="true"></i> Anterior</button>
+                            <button type="button" class="btn-secondary cap-pagination-button" id="cap-cycle-pagination-next" disabled>Siguiente <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
+                    <section id="cap-cycle-filter-popover" class="history-filter-popover" role="dialog" aria-modal="false" aria-labelledby="cap-cycle-filter-title" hidden>
+                        <header><div><strong id="cap-cycle-filter-title">Filtrar</strong><small id="cap-cycle-filter-count"></small></div><button type="button" id="cap-cycle-filter-close" aria-label="Cerrar filtros"><i class="fa-solid fa-xmark"></i></button></header>
+                        <button type="button" class="history-filter-select-all" id="cap-cycle-filter-select-all">Seleccionar todas</button>
+                        <div id="cap-cycle-filter-options" class="history-filter-options"></div>
+                        <footer><button type="button" id="cap-cycle-filter-clear">Limpiar columna</button><button type="button" id="cap-cycle-filter-done">Listo</button></footer>
+                    </section>
+                </section>
                 <div class="capmovil-section-heading"><div><span class="capmovil-section-kicker">ANÁLISIS</span><h2>Retornos y solicitudes</h2></div><p>Indicadores para revisar la operación de CAPMOVIL.</p></div>
-                <div class="capmovil-analysis-grid">
+                <div class="dashboard-insight-grid capmovil-dashboard-grid">
                     <section class="dashboard-panel capmovil-analysis-panel">
                         <div class="capmovil-panel-heading"><div><h3>Días que tardaron en regresar</h3><p>Días entre el envío a CAPMOVIL y el retorno.</p></div><i class="fa-solid fa-chart-column capmovil-panel-icon" aria-hidden="true"></i></div>
                         <div id="cap-cycle-chart" class="regional-chart" role="img" aria-label="Tiempo de retorno de equipos CAPMOVIL"></div>
                     </section>
-                </div>
-                <div class="dashboard-insight-grid">
                     <section class="dashboard-panel capmovil-table-panel">
                         <div class="capmovil-panel-heading"><div><h3>Lotes de salida a reparación</h3><p>Equipos enviados temporalmente a CAPMOVIL para reparación.</p></div></div>
                         <div class="catalog-table-wrap"><table class="catalog-table insight-table"><thead><tr><th>Lote</th><th>Entrega</th><th>Equipos</th><th>Responsables</th><th>Evidencia</th></tr></thead><tbody id="cap-repair-lots-body"><tr><td colspan="5">Cargando...</td></tr></tbody></table></div>
@@ -668,10 +701,6 @@
                         <div class="capmovil-panel-heading"><div><h3>Solicitudes de accesorios</h3><p>Solicitudes realizadas para la operación de CAPMOVIL.</p></div></div>
                         <p id="cap-request-summary" class="insight-panel-help">Cargando solicitudes...</p>
                         <div class="catalog-table-wrap"><table class="catalog-table insight-table"><thead><tr><th>Referencia</th><th>Estado</th><th>Registrada</th><th>Unidades</th><th>Artículos</th></tr></thead><tbody id="cap-requests-body"><tr><td colspan="5">Cargando...</td></tr></tbody></table></div>
-                    </section>
-                    <section class="dashboard-panel capmovil-table-panel">
-                        <div class="capmovil-panel-heading"><div><h3>Historial de retornos</h3><p>Tiempo medido desde el envío hasta el retorno.</p></div></div>
-                        <div class="catalog-table-wrap"><table class="catalog-table insight-table"><thead><tr><th>Modelo</th><th>Enviado</th><th>Retorno</th><th>Días</th><th>Estado retorno</th></tr></thead><tbody id="cap-cycles-body"><tr><td colspan="5">Cargando...</td></tr></table></div>
                     </section>
                 </div>
             </section>

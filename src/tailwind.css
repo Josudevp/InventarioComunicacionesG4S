@@ -544,8 +544,13 @@
 
   .capmovil-pending-panel,
   .capmovil-analysis-panel,
-  .capmovil-table-panel {
+  .capmovil-table-panel,
+  .capmovil-history-panel {
     @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm;
+  }
+
+  .capmovil-history-panel {
+    @apply mb-4 w-full;
   }
 
   .capmovil-panel-heading {
@@ -884,6 +889,18 @@
 
   .equipment-state-actions button {
     @apply m-0 aspect-square w-10 shrink-0 p-0;
+  }
+
+  .cap-cycle-search {
+    @apply mb-2 block text-sm font-medium text-slate-600;
+  }
+
+  .cap-cycle-search input {
+    @apply mt-1 w-full;
+  }
+
+  .capmovil-history-panel .history-filter-toolbar > div {
+    @apply flex flex-wrap gap-2;
   }
 
   :root[data-theme="dark"] #app-screen .inventory-section-title {
@@ -1697,6 +1714,25 @@
 
   .dashboard-insight-grid {
     @apply mt-4 grid grid-cols-2 items-start gap-4;
+  }
+
+  #tab-capmovil .capmovil-dashboard-grid {
+    align-items: stretch;
+    grid-auto-rows: 360px;
+  }
+
+  #tab-capmovil .capmovil-dashboard-grid > .dashboard-panel {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    height: 360px;
+    min-height: 0;
+  }
+
+  #tab-capmovil .capmovil-dashboard-grid .catalog-table-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
 
   .dashboard-insight-grid h3 {
@@ -2952,6 +2988,10 @@
   .insights-kpi-grid,
   .dashboard-insight-grid {
     @apply grid-cols-1;
+  }
+
+  #tab-capmovil .capmovil-dashboard-grid {
+    grid-auto-rows: 360px;
   }
 
   .supplier-lead-kpis {

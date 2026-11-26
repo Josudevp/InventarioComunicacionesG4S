@@ -1473,8 +1473,67 @@ test('returned phones register by IMEI and retain state transition history', () 
   assert.equal(history.getLastRow(), 4);
   assert.equal(history.getRange(3, 6).getValue(), 'Disponible');
   assert.equal(history.getRange(3, 7).getValue(), 'Enviados CAP');
+  assert.equal(history.getRange(3, 9).getValue(), 'BUEN ESTADO');
   assert.equal(history.getRange(4, 6).getValue(), 'Enviados CAP');
   assert.equal(history.getRange(4, 7).getValue(), 'Disponible');
+});
+
+test('changing a good phone to damaged requires and saves its damage or repair details', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'phone-damage-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+  const created = post({
+    action: 'registrar_equipo',
+    fechaRecepcion: '2026-10-30',
+    modelo: 'MOTO G23',
+    imei: '111111111111111',
+    danoReparacion: 'BUEN ESTADO',
+    estado: 'Disponible'
+  });
+
+  const missingDamage = post({
+    action: 'actualizar_estado_equipo',
+    id: created.data.id,
+    estado: 'Dañado'
+  });
+  assert.equal(missingDamage.status, 'error');
+  assert.match(missingDamage.message, /daño o la reparación/i);
+
+  const updated = post({
+    action: 'actualizar_estado_equipo',
+    id: created.data.id,
+    estado: 'Dañado',
+    danoReparacion: 'Pantalla rota'
+  });
+  assert.equal(updated.status, 'success');
+  const savedEquipment = post({ action: 'obtener_equipos' }).data[0];
+  assert.equal(savedEquipment.estado, 'Dañado');
+  assert.equal(savedEquipment.danoReparacion, 'Pantalla rota');
+  const history = spreadsheet.getSheetByName(context.CONFIG.equipmentHistorySheet);
+  assert.equal(history.getRange(3, 9).getValue(), 'Pantalla rota');
+  assert.equal(post({
+    action: 'actualizar_estado_equipo', id: created.data.id, estado: 'Enviados CAP'
+  }).status, 'success');
+  assert.equal(history.getRange(4, 9).getValue(), 'Pantalla rota');
+});
+
+test('existing cellphone history sheets gain the CAP reason column without changing past rows', () => {
+  const { context, spreadsheet } = createRuntime();
+  const oldHeaders = Array.from(context.CONFIG.equipmentHistoryHeaders).slice(0, 8);
+  const history = spreadsheet.insertSheet(context.CONFIG.equipmentHistorySheet);
+  history.getRange(1, 1, 1, oldHeaders.length).setValues([oldHeaders]);
+  history.getRange(2, 1, 1, oldHeaders.length).setValues([
+    ['existing-event', new Date('2026-10-30T12:00:00Z'), 'phone-1', '', 'MOTO G23', 'Disponible', 'Enviados CAP', 'op']
+  ]);
+
+  context.equipmentHistorySheet_();
+
+  assert.equal(history.getRange(1, 9).getValue(), 'Motivo');
+  assert.equal(history.getRange(2, 1).getValue(), 'existing-event');
+  assert.equal(history.getRange(2, 7).getValue(), 'Enviados CAP');
 });
 
 test('cellphone batch registration writes multiple unique IMEIs in one request', () => {
@@ -1509,11 +1568,15 @@ test('bulk cellphone status change records a separate KPI trace for each selecte
     action: 'registrar_equipos_lote',
     items: [
       { fechaRecepcion: '2026-10-30', modelo: 'MOTO G23', imei: '111111111111111', danoReparacion: 'BUEN ESTADO', estado: 'Disponible' },
-      { fechaRecepcion: '2026-10-30', modelo: 'MOTO G24', imei: '222222222222222', danoReparacion: 'BUEN ESTADO', estado: 'Disponible' }
+      { fechaRecepcion: '2026-10-30', modelo: 'MOTO G24', imei: '222222222222222', danoReparacion: 'PANTALLA ROTA', estado: 'Dañado' }
     ]
   });
 
-  const changed = post({ action: 'actualizar_estados_equipos', ids: created.ids, estado: 'Enviados CAP' });
+  const changed = post({
+    action: 'actualizar_estados_equipos',
+    ids: created.ids,
+    estado: 'Enviados CAP'
+  });
   assert.equal(changed.status, 'success');
   assert.equal(changed.updated, 2);
   assert.deepEqual(post({ action: 'obtener_equipos' }).data.map(item => item.estado), ['Enviados CAP', 'Enviados CAP']);
@@ -1521,8 +1584,10 @@ test('bulk cellphone status change records a separate KPI trace for each selecte
   assert.equal(history.getLastRow(), 5);
   assert.equal(history.getRange(4, 6).getValue(), 'Disponible');
   assert.equal(history.getRange(4, 7).getValue(), 'Enviados CAP');
-  assert.equal(history.getRange(5, 6).getValue(), 'Disponible');
+  assert.equal(history.getRange(4, 9).getValue(), 'BUEN ESTADO');
+  assert.equal(history.getRange(5, 6).getValue(), 'Dañado');
   assert.equal(history.getRange(5, 7).getValue(), 'Enviados CAP');
+  assert.equal(history.getRange(5, 9).getValue(), 'PANTALLA ROTA');
 
   const available = post({ action: 'actualizar_estados_equipos', ids: created.ids, estado: 'Disponible' });
   assert.equal(available.status, 'success');
@@ -1714,10 +1779,10 @@ test('CAPMOVIL average return KPI converts elapsed milliseconds to days correctl
   const sent6DaysAgo = new Date('2026-11-07T12:00:00Z');
   const returned6DaysLater = new Date('2026-11-13T12:00:00Z');
   history.getRange(2, 1, 4, context.CONFIG.equipmentHistoryHeaders.length).setValues([
-    ['cap-send-1', sent14DaysAgo, 'phone-1', '', 'MOTO G23', 'Disponible', 'Enviados CAP', 'op'],
-    ['cap-return-1', returned14DaysLater, 'phone-1', '', 'MOTO G23', 'Enviados CAP', 'Disponible', 'op'],
-    ['cap-send-2', sent6DaysAgo, 'phone-2', '', 'MOTO G24', 'Disponible', 'Enviados CAP', 'op'],
-    ['cap-return-2', returned6DaysLater, 'phone-2', '', 'MOTO G24', 'Enviados CAP', 'Disponible', 'op']
+    ['cap-send-1', sent14DaysAgo, 'phone-1', '123456789012345', 'MOTO G23', 'Disponible', 'Enviados CAP', 'op', 'Pantalla rota'],
+    ['cap-return-1', returned14DaysLater, 'phone-1', '123456789012345', 'MOTO G23', 'Enviados CAP', 'Disponible', 'op', ''],
+    ['cap-send-2', sent6DaysAgo, 'phone-2', '543210987654321', 'MOTO G24', 'Disponible', 'Enviados CAP', 'op', 'Batería defectuosa'],
+    ['cap-return-2', returned6DaysLater, 'phone-2', '543210987654321', 'MOTO G24', 'Enviados CAP', 'Disponible', 'op', '']
   ]);
   context.getEquipmentDashboardMetrics_ = () => ({ pendientes: [] });
 
@@ -1726,6 +1791,54 @@ test('CAPMOVIL average return KPI converts elapsed milliseconds to days correctl
   assert.equal(result.data.equiposRetornados, 2);
   assert.equal(result.data.retornoPromedioDias, 10);
   assert.deepEqual(result.data.ciclos.map(cycle => cycle.dias), [14, 6]);
+  assert.deepEqual(result.data.ciclos.map(cycle => cycle.imei), ['123456789012345', '543210987654321']);
+  assert.deepEqual(result.data.ciclos.map(cycle => cycle.motivo), ['Pantalla rota', 'Batería defectuosa']);
+});
+
+test('CAPMOVIL recovers a legacy cycle reason from the preceding damaged-state event', () => {
+  const { context } = createRuntime();
+  const history = context.equipmentHistorySheet_();
+  history.getRange(2, 1, 3, context.CONFIG.equipmentHistoryHeaders.length).setValues([
+    ['damage-event', new Date('2026-10-01T12:00:00Z'), 'phone-legacy', '123456789012345', 'MOTO G23', 'Disponible', 'Dañado', 'op', 'Pantalla rota'],
+    ['legacy-send', new Date('2026-10-02T12:00:00Z'), 'phone-legacy', '123456789012345', 'MOTO G23', 'Dañado', 'Enviados CAP', 'op', ''],
+    ['legacy-return', new Date('2026-10-05T12:00:00Z'), 'phone-legacy', '123456789012345', 'MOTO G23', 'Enviados CAP', 'Disponible', 'op', '']
+  ]);
+  context.getEquipmentDashboardMetrics_ = () => ({ pendientes: [] });
+
+  const result = response(context.getCapMovil_({ usuario: 'operador' }));
+
+  assert.equal(result.data.ciclos.length, 1);
+  assert.equal(result.data.ciclos[0].motivo, 'Pantalla rota');
+});
+
+test('CAP cleanup deletes only closed history cycles with no IMEI and preserves inventory', () => {
+  const { context, spreadsheet } = createRuntime();
+  const admin = { usuario: 'administrador', rol: 'admin' };
+  const equipment = context.equipmentSheet_();
+  equipment.getRange(2, 1, 2, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-no-imei', '2026-01-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '', 'BODEGA'],
+    ['phone-with-imei', '2026-01-01', 'MOTO G24', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '543210987654321', 'BODEGA']
+  ]);
+  const history = context.equipmentHistorySheet_();
+  history.getRange(2, 1, 4, context.CONFIG.equipmentHistoryHeaders.length).setValues([
+    ['send-no-imei', new Date('2026-01-02T12:00:00Z'), 'phone-no-imei', '', 'MOTO G23', 'Disponible', 'Enviados CAP', 'op', ''],
+    ['return-no-imei', new Date('2026-01-04T12:00:00Z'), 'phone-no-imei', '', 'MOTO G23', 'Enviados CAP', 'Disponible', 'op', ''],
+    ['send-known-imei', new Date('2026-02-02T12:00:00Z'), 'phone-with-imei', '', 'MOTO G24', 'Disponible', 'Enviados CAP', 'op', ''],
+    ['return-known-imei', new Date('2026-02-04T12:00:00Z'), 'phone-with-imei', '', 'MOTO G24', 'Enviados CAP', 'Disponible', 'op', '']
+  ]);
+
+  const result = response(context.cleanCapCyclesWithoutImei_(admin));
+
+  assert.equal(result.data.ciclosEliminados, 1);
+  assert.equal(result.data.movimientosEliminados, 2);
+  assert.equal(result.data.equiposInventarioEliminados, 0);
+  assert.equal(history.getLastRow(), 3);
+  assert.deepEqual(history.rows.slice(1).map(row => row[0]), ['send-known-imei', 'return-known-imei']);
+  assert.equal(equipment.getLastRow(), 3);
+  assert.equal(equipment.getRange(2, 10).getValue(), '');
+  assert.equal(equipment.getRange(3, 10).getValue(), '543210987654321');
+  assert.throws(() => context.cleanCapCyclesWithoutImei_({ usuario: 'operador', rol: 'usuario' }), /Solo un administrador/);
+  assert.equal(spreadsheet.getSheetByName(context.CONFIG.equipmentSheet).getLastRow(), 3);
 });
 
 test('CAP history import records dated movements, skips invalid dates, and is idempotent', () => {

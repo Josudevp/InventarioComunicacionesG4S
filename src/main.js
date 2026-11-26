@@ -67,9 +67,30 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         const selectedRadioSerials = new Set();
         let capPendingRows = [];
         let capPendingPage = 1;
+        let capCycleRows = [];
+        let capCyclePage = 1;
         let capRepairLotsForExport = [];
         let capDispositionLotsForExport = [];
         const CAP_PENDING_PAGE_SIZE = 15;
+        const CAP_CYCLE_PAGE_SIZE = 15;
+        const capCycleFilterDateKey = value => {
+            if (!value) return '';
+            const date = new Date(value);
+            return Number.isNaN(date.getTime())
+                ? ''
+                : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        };
+        const capCycleFilterColumns = [
+            { key: 'modelo', label: 'modelo', value: row => String(row.modelo || '—') },
+            { key: 'imei', label: 'IMEI', value: row => String(row.imei || '—') },
+            { key: 'envio', label: 'fecha de envío', value: row => capCycleFilterDateKey(row.fechaEnvio) || '—' },
+            { key: 'retorno', label: 'fecha de retorno', value: row => capCycleFilterDateKey(row.fechaRetorno) || '—' },
+            { key: 'motivo', label: 'motivo de salida', value: row => String(row.motivo || 'No registrado') },
+            { key: 'dias', label: 'días de retorno', value: row => String(Number(row.dias) || 0) }
+        ];
+        let capCycleFilters = Object.fromEntries(capCycleFilterColumns.map(column => [column.key, []]));
+        let activeCapCycleFilter = '';
+        let activeCapCycleFilterTrigger = null;
         let equipmentMasterMatches = [];
         let pendingEquipmentBatch = [];
         const PENDING_EQUIPMENT_BATCH_KEY = 'g4sPendingEquipmentBatch';
@@ -264,6 +285,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const requiresReason = Boolean(opciones.requireReason);
             reasonField.hidden = !requiresReason;
             reasonInput.value = '';
+            document.getElementById('confirm-reason-label').textContent =
+                opciones.reasonLabel || 'Justificación de la anulación';
+            reasonInput.placeholder = opciones.reasonPlaceholder || 'Describe por qué se anula este registro';
             reasonError.hidden = true;
             document.getElementById('confirm-title').textContent = opciones.titulo || 'Confirmar acción';
             document.getElementById('confirm-message').textContent = mensaje;
@@ -2091,6 +2115,97 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
 
         const formatCapDate = value => value ? new Date(value).toLocaleDateString('es-CO') : '—';
 
+        const getCapCycleBaseFilterRows = () => {
+            const query = document.getElementById('cap-cycle-search').value.trim().toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            return capCycleRows.filter(cycle => {
+                const searchable = [
+                    cycle.modelo, cycle.imei, formatCapDate(cycle.fechaEnvio),
+                    formatCapDate(cycle.fechaRetorno), cycle.motivo, cycle.dias
+                ].join(' ').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                return !query || searchable.includes(query);
+            });
+        };
+
+        const capCycleMatchesColumn = (row, column) => {
+            const selected = capCycleFilters[column.key];
+            return !selected.length || selected.includes(column.value(row));
+        };
+
+        const getCapCycleFilterOptions = columnKey => {
+            const column = capCycleFilterColumns.find(item => item.key === columnKey);
+            const otherColumns = capCycleFilterColumns.filter(item => item.key !== columnKey);
+            const options = new Set();
+            getCapCycleBaseFilterRows().forEach(row => {
+                if (otherColumns.every(item => capCycleMatchesColumn(row, item))) options.add(column.value(row));
+            });
+            return [...options].sort((first, second) =>
+                first.localeCompare(second, 'es', { numeric: true, sensitivity: 'base' })
+            );
+        };
+
+        const pruneCapCycleFilters = startAtIndex => {
+            capCycleFilterColumns.slice(startAtIndex).forEach(column => {
+                const allowedValues = new Set(getCapCycleFilterOptions(column.key));
+                capCycleFilters[column.key] = capCycleFilters[column.key].filter(value => allowedValues.has(value));
+            });
+        };
+
+        const renderCapCycleFilterPopover = () => {
+            if (!activeCapCycleFilter) return;
+            const column = capCycleFilterColumns.find(item => item.key === activeCapCycleFilter);
+            const options = getCapCycleFilterOptions(column.key);
+            const selectedValues = capCycleFilters[column.key];
+            const container = document.getElementById('cap-cycle-filter-options');
+            document.getElementById('cap-cycle-filter-title').textContent = `Filtrar por ${column.label}`;
+            document.getElementById('cap-cycle-filter-count').textContent =
+                selectedValues.length ? `${selectedValues.length} seleccionada${selectedValues.length === 1 ? '' : 's'}` : `${options.length} opciones`;
+            document.getElementById('cap-cycle-filter-select-all').disabled =
+                !options.length || options.every(value => selectedValues.includes(value));
+            container.innerHTML = options.length
+                ? options.map((value, index) => {
+                    const id = `cap-cycle-filter-${column.key}-${index}`;
+                    const checked = selectedValues.includes(value);
+                    return `<label class="history-filter-option" for="${id}">
+                        <input id="${id}" type="checkbox" value="${window.escapeHtml(value)}" ${checked ? 'checked' : ''}>
+                        <span>${window.escapeHtml(value)}</span>
+                    </label>`;
+                }).join('')
+                : '<p class="history-filter-empty">No hay opciones disponibles para esta columna.</p>';
+        };
+
+        const positionCapCycleFilterPopover = () => {
+            const popover = document.getElementById('cap-cycle-filter-popover');
+            if (!activeCapCycleFilterTrigger || popover.hidden) return;
+            const anchor = activeCapCycleFilterTrigger.getBoundingClientRect();
+            const margin = 12;
+            const width = Math.min(340, window.innerWidth - margin * 2);
+            popover.style.width = `${width}px`;
+            popover.style.left = `${Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin))}px`;
+            popover.style.top = `${Math.min(anchor.bottom + 8, window.innerHeight - popover.offsetHeight - margin)}px`;
+            if (popover.getBoundingClientRect().top < margin) popover.style.top = `${margin}px`;
+        };
+
+        const updateCapCycleFilterIndicators = () => {
+            let activeColumns = 0;
+            let activeSelections = 0;
+            capCycleFilterColumns.forEach(column => {
+                const count = capCycleFilters[column.key].length;
+                if (count) activeColumns++;
+                activeSelections += count;
+                const trigger = document.querySelector(`[data-cap-cycle-filter-trigger="${column.key}"]`);
+                trigger.classList.toggle('is-active', count > 0);
+                trigger.setAttribute('aria-label', count
+                    ? `Filtrar por ${column.label}; ${count} seleccionada${count === 1 ? '' : 's'}`
+                    : `Filtrar por ${column.label}`);
+                trigger.dataset.selectedCount = count ? String(count) : '';
+            });
+            document.getElementById('cap-cycle-clear-filters').hidden = activeSelections === 0;
+            document.getElementById('cap-cycle-filter-summary').textContent = activeSelections
+                ? `${activeColumns} columna${activeColumns === 1 ? '' : 's'} · ${activeSelections} opción${activeSelections === 1 ? '' : 'es'} seleccionada${activeSelections === 1 ? '' : 's'}`
+                : 'Filtra seleccionando una o varias opciones por columna';
+        };
+
         window.renderizarPaginaCapMovil = function() {
             const body = document.getElementById('cap-pending-body');
             if (!body) return;
@@ -2118,6 +2233,35 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             document.getElementById('cap-pagination-next').disabled = capPendingPage === totalPages;
         };
 
+        window.renderizarCiclosCapMovil = function() {
+            const body = document.getElementById('cap-cycle-history-body');
+            if (!body) return;
+            const rows = getCapCycleBaseFilterRows().filter(row =>
+                capCycleFilterColumns.every(column => capCycleMatchesColumn(row, column))
+            );
+            updateCapCycleFilterIndicators();
+            const totalPages = Math.max(1, Math.ceil(rows.length / CAP_CYCLE_PAGE_SIZE));
+            capCyclePage = Math.min(Math.max(1, capCyclePage), totalPages);
+            const start = (capCyclePage - 1) * CAP_CYCLE_PAGE_SIZE;
+            const pageRows = rows.slice(start, start + CAP_CYCLE_PAGE_SIZE);
+            body.innerHTML = pageRows.length
+                ? pageRows.map(cycle => `<tr>
+                    <td data-label="Modelo">${window.escapeHtml(cycle.modelo || '')}</td>
+                    <td data-label="IMEI">${window.escapeHtml(cycle.imei || '')}</td>
+                    <td data-label="Enviado">${formatCapDate(cycle.fechaEnvio)}</td>
+                    <td data-label="Retorno">${formatCapDate(cycle.fechaRetorno)}</td>
+                    <td data-label="Motivo de salida">${window.escapeHtml(cycle.motivo || 'No registrado')}</td>
+                    <td data-label="Días">${Number(cycle.dias).toLocaleString('es-CO', { maximumFractionDigits: 1 })}</td>
+                </tr>`).join('')
+                : `<tr><td colspan="6">${document.getElementById('cap-cycle-search').value.trim() || capCycleFilterColumns.some(column => capCycleFilters[column.key].length) ? 'No hay retornos que coincidan con los filtros.' : 'Aún no hay retornos medidos.'}</td></tr>`;
+            document.getElementById('cap-cycle-pagination-summary').textContent = rows.length
+                ? `Mostrando ${start + 1}–${Math.min(start + pageRows.length, rows.length)} de ${rows.length} retornos`
+                : 'No hay retornos que coincidan';
+            document.getElementById('cap-cycle-pagination-pages').textContent = `Página ${capCyclePage} de ${totalPages}`;
+            document.getElementById('cap-cycle-pagination-prev').disabled = capCyclePage === 1;
+            document.getElementById('cap-cycle-pagination-next').disabled = capCyclePage === totalPages;
+        };
+
         window.cargarCapMovil = function() {
             const pendingBody = document.getElementById('cap-pending-body');
             if (!pendingBody) return;
@@ -2137,15 +2281,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     capPendingPage = 1;
                     window.renderizarPaginaCapMovil();
                     const cycles = Array.isArray(data.ciclos) ? data.ciclos : [];
-                    document.getElementById('cap-cycles-body').innerHTML = cycles.length
-                        ? cycles.slice(0, 15).map(cycle => `<tr>
-                            <td data-label="Modelo">${window.escapeHtml(cycle.modelo || '')}</td>
-                            <td data-label="Enviado">${formatCapDate(cycle.fechaEnvio)}</td>
-                            <td data-label="Retorno">${formatCapDate(cycle.fechaRetorno)}</td>
-                            <td data-label="Días">${Number(cycle.dias).toLocaleString('es-CO', { maximumFractionDigits: 1 })}</td>
-                            <td data-label="Estado retorno"><span class="cap-status">${window.escapeHtml(cycle.estadoRetorno || '')}</span></td>
-                        </tr>`).join('')
-                        : '<tr><td colspan="5">Aún no hay retornos medidos.</td></tr>';
+                    capCycleRows = cycles;
+                    capCyclePage = 1;
+                    window.renderizarCiclosCapMovil();
                     const requests = Array.isArray(data.solicitudes) ? data.solicitudes : [];
                     const lots = Array.isArray(data.lotesSalidaCAP) ? data.lotesSalidaCAP : [];
                     const repairLots = Array.isArray(data.lotesSalidaReparacion) ? data.lotesSalidaReparacion : [];
@@ -2476,6 +2614,50 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         document.getElementById('btn-capmovil-refresh').addEventListener('click', () => {
             invalidateApiCache();
             window.cargarCapMovil();
+        });
+        document.getElementById('btn-cap-cycle-cleanup').addEventListener('click', async event => {
+            const button = event.currentTarget;
+            if (!canReconcileInventory) {
+                window.mostrarAlerta('Solo un administrador puede eliminar retornos de CAPMOVIL.', 'error');
+                return;
+            }
+            const confirmed = await window.confirmarAccion(
+                'Se eliminarán del historial únicamente los ciclos cerrados sin IMEI. No se eliminarán equipos del inventario ni sus otros movimientos. ¿Continuar?',
+                { titulo: 'Eliminar retornos sin IMEI', confirmLabel: 'Eliminar retornos', danger: true }
+            );
+            if (!confirmed) return;
+            button.disabled = true;
+            try {
+                const response = await apiRequest({ action: 'limpiar_ciclos_cap_sin_imei' });
+                const result = await response.json();
+                if (result.status !== 'success') throw new Error(result.message || 'No se pudieron limpiar los retornos.');
+                const deleted = Number(result.data?.ciclosEliminados || 0);
+                window.mostrarAlerta(
+                    deleted
+                        ? `Se eliminaron ${deleted} ciclos sin IMEI del historial CAPMOVIL.`
+                        : 'No se encontraron ciclos cerrados sin IMEI.',
+                    deleted ? 'success' : 'info'
+                );
+                loadedSections.delete('capmovil');
+                invalidateApiCache();
+                window.cargarCapMovil();
+            } catch (error) {
+                window.mostrarAlerta(`No se pudieron eliminar los retornos: ${error.message}`, 'error');
+            } finally {
+                button.disabled = !canReconcileInventory;
+            }
+        });
+        document.getElementById('cap-cycle-search').addEventListener('input', () => {
+            capCyclePage = 1;
+            window.renderizarCiclosCapMovil();
+        });
+        document.getElementById('cap-cycle-pagination-prev').addEventListener('click', () => {
+            capCyclePage--;
+            window.renderizarCiclosCapMovil();
+        });
+        document.getElementById('cap-cycle-pagination-next').addEventListener('click', () => {
+            capCyclePage++;
+            window.renderizarCiclosCapMovil();
         });
         document.getElementById('cap-pagination-prev').addEventListener('click', () => {
             capPendingPage--;
@@ -3698,9 +3880,24 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const serviceStates = ['Enviados CAP', 'Garantía'];
             const returnStates = ['Disponible', 'Dañado', 'Despachado a puesto'];
             const selected = equipmentRows.filter(item => ids.includes(item.id));
-            const startsCycle = serviceStates.includes(status) && selected.some(item => !serviceStates.includes(item.estado));
+            const startsCycle = status === 'Enviados CAP'
+                ? selected.some(item => item.estado !== status)
+                : serviceStates.includes(status) && selected.some(item => !serviceStates.includes(item.estado));
             const closesCycle = returnStates.includes(status) && selected.some(item => serviceStates.includes(item.estado));
-            if (startsCycle || closesCycle) {
+            let danoReparacion = '';
+            if (status === 'Dañado') {
+                danoReparacion = await window.confirmarAccion(
+                    'Describe el daño o la reparación que debe quedar registrada para los equipos seleccionados.',
+                    {
+                        titulo: 'Registrar daño / reparación',
+                        confirmLabel: 'Guardar daño',
+                        requireReason: true,
+                        reasonLabel: 'Daño / reparación',
+                        reasonPlaceholder: 'Describe el daño o reparación'
+                    }
+                );
+                if (!danoReparacion) return;
+            } else if (startsCycle || closesCycle) {
                 const message = startsCycle
                     ? 'Se iniciará la traza de retorno para los celulares seleccionados en CAPMOVIL/garantía.'
                     : 'El cambio cerrará la medición de retorno para los celulares que están en servicio.';
@@ -3717,7 +3914,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 if (status === 'Enviados CAP') {
                     await window.exportarSalidaCelularesCap(selected, 'reparacion');
                 }
-                const response = await apiRequest({ action: 'actualizar_estados_equipos', ids, estado: status });
+                const response = await apiRequest({
+                    action: 'actualizar_estados_equipos', ids, estado: status, danoReparacion
+                });
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudieron cambiar los estados');
                 selectedEquipmentIds.clear();
@@ -3892,9 +4091,24 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const currentEquipment = equipmentRows.find(item => item.id === id);
             const serviceStates = ['Enviados CAP', 'Garantía'];
             const returnStates = ['Disponible', 'Dañado', 'Despachado a puesto'];
-            const startsServiceCycle = serviceStates.includes(status) && !serviceStates.includes(currentEquipment?.estado);
+            const startsServiceCycle = status === 'Enviados CAP'
+                ? currentEquipment?.estado !== status
+                : serviceStates.includes(status) && !serviceStates.includes(currentEquipment?.estado);
             const closesServiceCycle = serviceStates.includes(currentEquipment?.estado) && returnStates.includes(status);
-            if (startsServiceCycle) {
+            let danoReparacion = '';
+            if (status === 'Dañado') {
+                danoReparacion = await window.confirmarAccion(
+                    `Describe el daño o la reparación que debe quedar registrada para el IMEI ${currentEquipment?.imei || ''}.`,
+                    {
+                        titulo: 'Registrar daño / reparación',
+                        confirmLabel: 'Guardar daño',
+                        requireReason: true,
+                        reasonLabel: 'Daño / reparación',
+                        reasonPlaceholder: 'Describe el daño o reparación'
+                    }
+                );
+                if (!danoReparacion) return;
+            } else if (startsServiceCycle) {
                 const confirmed = await window.confirmarAccion(
                     'Se guardará la fecha de envío y comenzará el KPI de tiempo de retorno CAPMOVIL. El ciclo se cerrará cuando el estado cambie al regresar el equipo.',
                     { titulo: status === 'Garantía' ? 'Iniciar seguimiento de garantía' : 'Registrar envío a CAPMOVIL', confirmLabel: 'Iniciar seguimiento' }
@@ -3906,7 +4120,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 if (status === 'Enviados CAP') {
                     await window.exportarSalidaCelularesCap([currentEquipment], 'reparacion');
                 }
-                const response = await apiRequest({ action: 'actualizar_estado_equipo', id, estado: status });
+                const response = await apiRequest({
+                    action: 'actualizar_estado_equipo', id, estado: status, danoReparacion
+                });
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo actualizar el estado');
                 await Promise.all([window.cargarEquipos(), window.cargarDashboard()]);
@@ -4468,6 +4684,68 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         });
         document.getElementById('equipment-filter-done').addEventListener('click', closeEquipmentFilterPopover);
         document.getElementById('equipment-filter-close').addEventListener('click', closeEquipmentFilterPopover);
+        const capCyclePopover = document.getElementById('cap-cycle-filter-popover');
+        const closeCapCycleFilterPopover = () => {
+            capCyclePopover.hidden = true;
+            activeCapCycleFilter = '';
+            activeCapCycleFilterTrigger?.setAttribute('aria-expanded', 'false');
+            activeCapCycleFilterTrigger = null;
+        };
+        const openCapCycleFilterPopover = trigger => {
+            const column = trigger.dataset.capCycleFilterTrigger;
+            if (activeCapCycleFilter === column && !capCyclePopover.hidden) {
+                closeCapCycleFilterPopover();
+                return;
+            }
+            activeCapCycleFilterTrigger?.setAttribute('aria-expanded', 'false');
+            activeCapCycleFilter = column;
+            activeCapCycleFilterTrigger = trigger;
+            trigger.setAttribute('aria-expanded', 'true');
+            renderCapCycleFilterPopover();
+            capCyclePopover.hidden = false;
+            positionCapCycleFilterPopover();
+        };
+        document.querySelectorAll('[data-cap-cycle-filter-trigger]').forEach(trigger => {
+            trigger.setAttribute('aria-expanded', 'false');
+            trigger.addEventListener('click', () => openCapCycleFilterPopover(trigger));
+        });
+        capCyclePopover.addEventListener('change', event => {
+            if (!event.target.matches('input[type="checkbox"]') || !activeCapCycleFilter) return;
+            const selectedValues = capCycleFilters[activeCapCycleFilter];
+            if (event.target.checked) {
+                if (!selectedValues.includes(event.target.value)) selectedValues.push(event.target.value);
+            } else {
+                capCycleFilters[activeCapCycleFilter] = selectedValues.filter(value => value !== event.target.value);
+            }
+            pruneCapCycleFilters(0);
+            window.renderizarCiclosCapMovil();
+            renderCapCycleFilterPopover();
+            positionCapCycleFilterPopover();
+        });
+        document.getElementById('cap-cycle-filter-select-all').addEventListener('click', () => {
+            if (!activeCapCycleFilter) return;
+            capCycleFilters[activeCapCycleFilter] = getCapCycleFilterOptions(activeCapCycleFilter);
+            pruneCapCycleFilters(0);
+            window.renderizarCiclosCapMovil();
+            renderCapCycleFilterPopover();
+            positionCapCycleFilterPopover();
+        });
+        document.getElementById('cap-cycle-clear-filters').addEventListener('click', () => {
+            capCycleFilterColumns.forEach(column => { capCycleFilters[column.key] = []; });
+            closeCapCycleFilterPopover();
+            window.renderizarCiclosCapMovil();
+        });
+        document.getElementById('cap-cycle-filter-clear').addEventListener('click', () => {
+            if (!activeCapCycleFilter) return;
+            const columnIndex = capCycleFilterColumns.findIndex(column => column.key === activeCapCycleFilter);
+            capCycleFilters[activeCapCycleFilter] = [];
+            pruneCapCycleFilters(columnIndex + 1);
+            window.renderizarCiclosCapMovil();
+            renderCapCycleFilterPopover();
+            positionCapCycleFilterPopover();
+        });
+        document.getElementById('cap-cycle-filter-done').addEventListener('click', closeCapCycleFilterPopover);
+        document.getElementById('cap-cycle-filter-close').addEventListener('click', closeCapCycleFilterPopover);
         document.getElementById('history-date-sort').addEventListener('click', () => {
             historyDateSortDirection *= -1;
             window.renderizarHistorial();
@@ -4536,17 +4814,24 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             if (equipmentPopover.hidden || equipmentPopover.contains(event.target) || event.target.closest('[data-equipment-filter-trigger]')) return;
             closeEquipmentFilterPopover();
         });
+        document.addEventListener('click', event => {
+            if (capCyclePopover.hidden || capCyclePopover.contains(event.target) || event.target.closest('[data-cap-cycle-filter-trigger]')) return;
+            closeCapCycleFilterPopover();
+        });
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape' && !historyPopover.hidden) closeHistoryFilterPopover();
             if (event.key === 'Escape' && !equipmentPopover.hidden) closeEquipmentFilterPopover();
+            if (event.key === 'Escape' && !capCyclePopover.hidden) closeCapCycleFilterPopover();
         });
         window.addEventListener('resize', () => {
             positionHistoryFilterPopover();
             positionEquipmentFilterPopover();
+            positionCapCycleFilterPopover();
         });
         window.addEventListener('scroll', () => {
             positionHistoryFilterPopover();
             positionEquipmentFilterPopover();
+            positionCapCycleFilterPopover();
         }, true);
 
         document.querySelectorAll('[role="tab"]').forEach(tab => {

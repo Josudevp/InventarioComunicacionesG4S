@@ -51,7 +51,7 @@ var CONFIG = {
   equipmentArchiveHeaders: ["ID_Equipo", "Fecha_Recepcion", "Modelo", "Dato legado", "Dano_Reparacion", "Estado", "Registrado_Por", "Fecha_Actualizacion", "Actualizado_Por", "IMEI", "Ubicacion_SAM", "Fecha_Archivado", "Motivo_Archivo", "Archivado_Por"],
   capDispositionHeaders: ["ID_Lote", "Fecha_Creacion", "Fecha_Entrega", "Motivo", "Responsable_Entrega", "Responsable_Recibe", "Evidencia_URL", "Estado_Lote", "ID_Equipo", "IMEI", "Modelo", "Dano_Reparacion", "Ubicacion_SAM", "Registrado_Por"],
   capRepairHeaders: ["ID_Lote", "Fecha_Creacion", "Fecha_Entrega", "Motivo", "Responsable_Entrega", "Responsable_Recibe", "Evidencia_URL", "Estado_Lote", "ID_Equipo", "IMEI", "Modelo", "Dano_Reparacion", "Ubicacion_SAM", "Registrado_Por"],
-  equipmentHistoryHeaders: ["ID_Cambio", "Fecha_Hora", "ID_Equipo", "Dato legado", "Modelo", "Estado_Anterior", "Estado_Nuevo", "Registrado_Por"],
+  equipmentHistoryHeaders: ["ID_Cambio", "Fecha_Hora", "ID_Equipo", "Dato legado", "Modelo", "Estado_Anterior", "Estado_Nuevo", "Registrado_Por", "Motivo"],
   radiosHeaders: ["Serial_Radio", "Modelo", "Estado_Inventario", "Fecha_Despacho", "Cliente_Asignado", "Regional_Destino", "Guia_TCC", "Estado_Despacho", "Fuente", "Registrado_Por", "Fecha_Actualizacion"],
   radioArchiveHeaders: ["Serial_Radio", "Modelo", "Estado_Inventario", "Fecha_Despacho", "Cliente_Asignado", "Regional_Destino", "Guia_TCC", "Estado_Despacho", "Fuente", "Registrado_Por", "Fecha_Actualizacion", "Fecha_Archivado", "Motivo_Archivo", "Archivado_Por"],
   radioAccessoriesHeaders: ["ID_Accesorio", "Accesorio", "Modelo_Radio", "Stock_Inicial", "Total_Despachado", "Stock_Disponible", "Stock_Minimo", "Estado_Alerta", "Fuente", "Registrado_Por", "Fecha_Actualizacion"],
@@ -261,6 +261,7 @@ function doPost(e) {
     if (action === "obtener_dashboard") return getDashboard_(session);
     if (action === "obtener_capmovil") return getCapMovil_(session);
     if (action === "importar_historial_cap") return importCapHistory_(data, session);
+    if (action === "limpiar_ciclos_cap_sin_imei") return cleanCapCyclesWithoutImei_(session);
     if (action === "obtener_analitica_inventario") return getInventoryInsights_(data, session);
     if (action === "obtener_solicitudes") return getRequests_(data, session);
     if (action === "obtener_equipos") return getEquipment_(session);
@@ -552,7 +553,34 @@ function getCapMovil_(session) {
   var now = new Date();
   var equipmentMetrics = getEquipmentDashboardMetrics_(now);
   var historyRows = equipmentHistorySheet_().getDataRange().getValues();
+  var repairLotRows = capRepairSheet_().getDataRange().getValues();
+  var equipmentRows = equipmentSheet_().getDataRange().getValues();
+  var archivedRows = equipmentArchiveSheet_().getDataRange().getValues();
+  var imeiById = Object.create(null);
+  equipmentRows.slice(1).concat(archivedRows.slice(1)).forEach(function(row) {
+    var equipmentId = clean_(row[0], 100);
+    if (equipmentId) imeiById[equipmentId] = clean_(row[9], 20);
+  });
+  var repairReasonByCycle = Object.create(null);
+  var repairReasonByEquipment = Object.create(null);
+  for (var repairIndex = 1; repairIndex < repairLotRows.length; repairIndex++) {
+    var repairRow = repairLotRows[repairIndex];
+    var repairDate = repairRow[2] instanceof Date
+      ? Utilities.formatDate(repairRow[2], Session.getScriptTimeZone(), "yyyy-MM-dd")
+      : clean_(repairRow[2], 10).slice(0, 10);
+    var repairEquipmentId = clean_(repairRow[8], 100);
+    var repairReason = clean_(repairRow[11], 500);
+    var repairKey = repairEquipmentId + "|" + repairDate;
+    if (repairEquipmentId && repairReason) {
+      if (repairDate) repairReasonByCycle[repairKey] = repairReason;
+      if (!repairReasonByEquipment[repairEquipmentId]) {
+        repairReasonByEquipment[repairEquipmentId] = { count: 0, motivo: repairReason };
+      }
+      repairReasonByEquipment[repairEquipmentId].count++;
+    }
+  }
   var open = Object.create(null);
+  var lastDamageReasonById = Object.create(null);
   var cycles = [];
   var historyEvents = chronologicalEquipmentHistory_(historyRows);
   for (var h = 0; h < historyEvents.length; h++) {
@@ -561,8 +589,23 @@ function getCapMovil_(session) {
     var date = historyEvents[h].date;
     var next = canonicalEquipmentStatus_(history[6]);
     if (!id || isNaN(date.getTime())) continue;
+    if (next === "Dañado" && clean_(history[8], 500)) {
+      lastDamageReasonById[id] = clean_(history[8], 500);
+    }
     if (next === "Enviados CAP") {
-      open[id] = { id: id, sentAt: date, model: clean_(history[4], 100) };
+      var sentDateKey = Utilities.formatDate(date, Session.getScriptTimeZone(), "yyyy-MM-dd");
+      var repairReason = repairReasonByCycle[id + "|" + sentDateKey];
+      var uniqueRepair = repairReasonByEquipment[id];
+      open[id] = {
+        id: id,
+        sentAt: date,
+        model: clean_(history[4], 100),
+        motivo: clean_(history[8], 500) ||
+          repairReason ||
+          (uniqueRepair && uniqueRepair.count === 1 ? uniqueRepair.motivo : "") ||
+          lastDamageReasonById[id] ||
+          ""
+      };
       continue;
     }
     if (!open[id]) continue;
@@ -572,12 +615,15 @@ function getCapMovil_(session) {
       cycles.push({
         id: id,
         modelo: cycle.model,
+        imei: imeiById[id] || (/^\d{15}$/.test(clean_(history[3], 20)) ? clean_(history[3], 20) : ""),
         fechaEnvio: cycle.sentAt,
         fechaRetorno: date,
         dias: Math.round(elapsedDays * 10) / 10,
-        estadoRetorno: next
+        estadoRetorno: next,
+        motivo: cycle.motivo || "No registrado"
       });
       delete open[id];
+      if (next === "Disponible" || next === "Despachado a puesto") delete lastDamageReasonById[id];
     }
   }
   cycles.sort(function(a, b) { return b.fechaRetorno.getTime() - a.fechaRetorno.getTime(); });
@@ -642,7 +688,6 @@ function getCapMovil_(session) {
       danoReparacion: clean_(lotRow[11], 500)
     });
   }
-  var repairLotRows = capRepairSheet_().getDataRange().getValues();
   var lotesReparacion = Object.create(null);
   for (var lr = 1; lr < repairLotRows.length; lr++) {
     var repairRow = repairLotRows[lr];
@@ -676,7 +721,7 @@ function getCapMovil_(session) {
       retornoMaximoDias: maxDays,
       pendientesFueraDePlazo: pending.filter(function(item) { return item.superaPlazoRetorno; }).length,
       pendientes: pending,
-      ciclos: cycles.slice(0, 30),
+      ciclos: cycles,
       solicitudes: accessoryRequests.slice(0, 50),
       solicitudesPorEstado: requestStates,
       solicitudesTotal: accessoryRequests.length,
@@ -819,7 +864,8 @@ function importCapHistory_(data, session) {
         model,
         event.previous,
         event.state,
-        clean_(session.usuario, 100)
+        clean_(session.usuario, 100),
+        event.state === "Enviados CAP" ? clean_(record.motivo, 500) : ""
       ]);
     });
   });
@@ -915,6 +961,56 @@ function importCapHistory_(data, session) {
       equiposInventarioActualizados: inventoryUpdated,
       equiposInventarioRetirados: inventoryRemoved,
       omitidos: skipped
+    }
+  });
+}
+
+function cleanCapCyclesWithoutImei_(session) {
+  if (!isAdmin_(session)) throw new Error("Solo un administrador puede eliminar ciclos de CAPMOVIL");
+  var imeiById = Object.create(null);
+  [equipmentSheet_().getDataRange().getValues(), equipmentArchiveSheet_().getDataRange().getValues()]
+    .forEach(function(rows) {
+      rows.slice(1).forEach(function(row) {
+        var id = clean_(row[0], 100);
+        var imei = clean_(row[9], 20).replace(/\D/g, "");
+        if (id && /^\d{15}$/.test(imei)) imeiById[id] = imei;
+      });
+    });
+
+  var history = equipmentHistorySheet_();
+  var historyRows = history.getDataRange().getValues();
+  var openById = Object.create(null);
+  var rowsToDelete = [];
+  var cyclesDeleted = 0;
+  chronologicalEquipmentHistory_(historyRows).forEach(function(event) {
+    var row = event.row;
+    var id = clean_(row[2], 100);
+    if (!id) return;
+    var state = canonicalEquipmentStatus_(row[6]);
+    var imei = clean_(row[3], 20).replace(/\D/g, "");
+    if (!/^\d{15}$/.test(imei)) imei = imeiById[id] || "";
+    if (state === "Enviados CAP") {
+      openById[id] = { rowNumber: event.index + 2, imei: imei };
+      return;
+    }
+    if (!openById[id] || ["Disponible", "Dañado", "Despachado a puesto"].indexOf(state) < 0) return;
+    var sent = openById[id];
+    if (!/^\d{15}$/.test(sent.imei) && /^\d{15}$/.test(imei)) sent.imei = imei;
+    if (!/^\d{15}$/.test(sent.imei)) {
+      rowsToDelete.push(sent.rowNumber, event.index + 2);
+      cyclesDeleted++;
+    }
+    delete openById[id];
+  });
+
+  rowsToDelete.sort(function(first, second) { return second - first; });
+  rowsToDelete.forEach(function(rowNumber) { history.deleteRow(rowNumber); });
+  return json_({
+    status: "success",
+    data: {
+      ciclosEliminados: cyclesDeleted,
+      movimientosEliminados: rowsToDelete.length,
+      equiposInventarioEliminados: 0
     }
   });
 }
@@ -3742,7 +3838,7 @@ function registerCapRepairLot_(data, session) {
       sheet.getRange(item.rowNumber, 6).setValue("Enviados CAP");
       sheet.getRange(item.rowNumber, 8, 1, 2).setValues([[now, session.usuario]]);
       appendEquipmentHistory_(clean_(item.row[0], 100), "", clean_(item.row[2], 100),
-        canonicalEquipmentStatus_(item.row[5]), "Enviados CAP", session.usuario, now);
+        canonicalEquipmentStatus_(item.row[5]), "Enviados CAP", session.usuario, now, clean_(item.row[4], 500));
     });
   } finally {
     lock.releaseLock();
@@ -3971,7 +4067,8 @@ function registerEquipment_(data, session) {
     var now = new Date();
     var row = [id, date, model, "", condition, status, session.usuario, now, session.usuario, imei, location];
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, CONFIG.equipmentHeaders.length).setValues([row]);
-    appendEquipmentHistory_(id, "", model, "", status, session.usuario, now);
+    appendEquipmentHistory_(id, "", model, "", status, session.usuario, now,
+      status === "Dañado" ? condition : "");
     archivarEquiposNoActivos_();
     return json_({ status: "success", data: equipmentRecord_(row) });
   } finally {
@@ -4033,7 +4130,10 @@ function registerEquipmentBatch_(data, session) {
     sheet.getRange(sheet.getLastRow() + 1, 1, records.length, CONFIG.equipmentHeaders.length).setValues(records);
     history.getRange(history.getLastRow() + 1, 1, records.length, CONFIG.equipmentHistoryHeaders.length)
       .setValues(records.map(function(record) {
-        return [Utilities.getUuid(), now, record[0], "", record[2], "", record[5], session.usuario];
+        return [
+          Utilities.getUuid(), now, record[0], "", record[2], "", record[5], session.usuario,
+          record[5] === "Dañado" ? record[4] : ""
+        ];
       }));
     archivarEquiposNoActivos_();
     return json_({ status: "success", count: records.length, ids: records.map(function(record) { return record[0]; }) });
@@ -4058,6 +4158,10 @@ function updateEquipmentStatus_(data, session) {
   var id = clean_(data.id, 100);
   var status = clean_(data.estado, 100);
   if (!id || CONFIG.equipmentStatuses.indexOf(status) < 0) throw new Error("Equipo o estado no válido");
+  var danoReparacion = clean_(data.danoReparacion, 500);
+  if (status === "Dañado" && (!danoReparacion || danoReparacion.toUpperCase() === "BUEN ESTADO")) {
+    throw new Error("Indica el daño o la reparación del equipo");
+  }
   var sheet = equipmentSheet_();
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -4067,15 +4171,19 @@ function updateEquipmentStatus_(data, session) {
       if (clean_(rows[i][0], 100) !== id) continue;
       var previousStatus = canonicalEquipmentStatus_(rows[i][5]);
       var conditionChanged = status === "Disponible" &&
-        clean_(rows[i][4], 500).toUpperCase() !== "BUEN ESTADO";
+        clean_(rows[i][4], 500).toUpperCase() !== "BUEN ESTADO" ||
+        status === "Dañado" && clean_(rows[i][4], 500) !== danoReparacion;
       if (previousStatus !== status || conditionChanged) {
         var now = new Date();
         sheet.getRange(i + 1, 6).setValue(status);
         if (status === "Disponible") sheet.getRange(i + 1, 5).setValue("BUEN ESTADO");
+        if (status === "Dañado") sheet.getRange(i + 1, 5).setValue(danoReparacion);
         sheet.getRange(i + 1, 8, 1, 2).setValues([[now, session.usuario]]);
-        if (previousStatus !== status) {
+        if (previousStatus !== status || status === "Dañado" && conditionChanged) {
           appendEquipmentHistory_(id, "", clean_(rows[i][2], 100),
-            previousStatus, status, session.usuario, now);
+            previousStatus, status, session.usuario, now,
+            status === "Dañado" ? danoReparacion :
+              status === "Enviados CAP" ? clean_(rows[i][4], 500) : "");
         }
       }
       archivarEquiposNoActivos_();
@@ -4090,8 +4198,12 @@ function updateEquipmentStatus_(data, session) {
 function updateEquipmentStatuses_(data, session) {
   var ids = Array.isArray(data.ids) ? data.ids.map(function(id) { return clean_(id, 100); }).filter(Boolean) : [];
   var status = canonicalEquipmentStatus_(data.estado);
+  var danoReparacion = clean_(data.danoReparacion, 500);
   if (!ids.length || ids.length > 500 || CONFIG.equipmentStatuses.indexOf(status) < 0) {
     throw new Error("Selecciona entre 1 y 500 celulares y un estado válido");
+  }
+  if (status === "Dañado" && (!danoReparacion || danoReparacion.toUpperCase() === "BUEN ESTADO")) {
+    throw new Error("Indica el daño o la reparación de los equipos");
   }
   var uniqueIds = Object.create(null);
   ids = ids.filter(function(id) {
@@ -4118,14 +4230,20 @@ function updateEquipmentStatuses_(data, session) {
       var match = rowById[id];
       var oldStatus = canonicalEquipmentStatus_(match.values[5]);
       var conditionChanged = status === "Disponible" &&
-        clean_(match.values[4], 500).toUpperCase() !== "BUEN ESTADO";
+        clean_(match.values[4], 500).toUpperCase() !== "BUEN ESTADO" ||
+        status === "Dañado" && clean_(match.values[4], 500) !== danoReparacion;
       if (oldStatus === status && !conditionChanged) return null;
       updatedCount++;
       sheet.getRange(match.rowNumber, 6).setValue(status);
       if (status === "Disponible") sheet.getRange(match.rowNumber, 5).setValue("BUEN ESTADO");
+      if (status === "Dañado") sheet.getRange(match.rowNumber, 5).setValue(danoReparacion);
       sheet.getRange(match.rowNumber, 8, 1, 2).setValues([[now, session.usuario]]);
-      if (oldStatus === status) return null;
-      return [Utilities.getUuid(), now, id, "", clean_(match.values[2], 100), oldStatus, status, session.usuario];
+      if (oldStatus === status && !(status === "Dañado" && conditionChanged)) return null;
+      return [
+        Utilities.getUuid(), now, id, "", clean_(match.values[2], 100), oldStatus, status, session.usuario,
+        status === "Dañado" ? danoReparacion :
+          status === "Enviados CAP" ? clean_(match.values[4], 500) : ""
+      ];
     }).filter(Boolean);
     if (changed.length) {
       var history = equipmentHistorySheet_();
@@ -4185,7 +4303,9 @@ function ensureEquipmentSheet_(name, headers, statusColumn) {
           sheet.hideColumns(i + 1);
           continue;
         }
-        if (name === CONFIG.equipmentSheet && i >= 9 && !String(current[i] || "").trim()) {
+        if ((name === CONFIG.equipmentSheet && i >= 9 ||
+            name === CONFIG.equipmentHistorySheet && i === headers.length - 1) &&
+            !String(current[i] || "").trim()) {
           sheet.getRange(1, i + 1).setValue(headers[i]);
           continue;
         }
@@ -4236,10 +4356,10 @@ function normalizeEquipmentHistory_(sheet) {
   }
 }
 
-function appendEquipmentHistory_(id, serial, model, previousStatus, nextStatus, user, date) {
+function appendEquipmentHistory_(id, serial, model, previousStatus, nextStatus, user, date, reason) {
   var sheet = equipmentHistorySheet_();
   sheet.getRange(sheet.getLastRow() + 1, 1, 1, CONFIG.equipmentHistoryHeaders.length).setValues([[
-    Utilities.getUuid(), date, id, serial, model, previousStatus, nextStatus, user
+    Utilities.getUuid(), date, id, serial, model, previousStatus, nextStatus, user, clean_(reason, 500)
   ]]);
 }
 
