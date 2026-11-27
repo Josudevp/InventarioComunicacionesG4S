@@ -868,6 +868,78 @@ test('availability review validates client stock and dispatches directly when av
   assert.equal(movements[1][7], 'Cliente A');
 });
 
+test('client requests can be dispatched partially and receive only the remaining quantities', () => {
+  const { context, spreadsheet } = createRuntime();
+  const inventory = spreadsheet.getSheetByName(context.CONFIG.inventorySheet);
+  inventory.rows[1][3] = 3;
+  inventory.rows.push(['ADAPTADOR', 'Adaptador', 'Adaptador USB', 1, 0, 0, 0, 1, '', true, 10000]);
+  const session = { usuario: 'operador', rol: 'usuario' };
+  const created = response(context.createRequest_({
+    regional: 'Bogota',
+    entregadoA: 'Ana',
+    items: [
+      { idArticulo: 'CARG-USB', cantidad: 2, cliente: 'Cliente A' },
+      { idArticulo: 'CARG-USB', cantidad: 3, cliente: 'Cliente A' },
+      { idArticulo: 'ADAPTADOR', cantidad: 2, cliente: 'Cliente A' }
+    ]
+  }, session));
+  const request = { idSolicitud: created.idSolicitud };
+  const requestSheet = spreadsheet.getSheetByName(context.CONFIG.requestsSheet);
+  context.updateRequestStatus_({ ...request, estado: 'Revisión de disponibilidad' }, session);
+
+  const availability = response(context.checkRequestAvailability_(request, session));
+  assert.equal(availability.disponible, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(availability.lineas.map(line => line.disponible))), [2, 1, 1]);
+  assert.throws(() => context.dispatchRequestPartially_({
+    ...request, cantidadesEntregadasEsperadas: [0, 0, 0], items: [{ indice: 0, cantidad: 3 }]
+  }, session), /cantidades pendientes invalidas/i);
+
+  const partial = response(context.dispatchRequestPartially_({
+    ...request,
+    cantidadesEntregadasEsperadas: [0, 0, 0],
+    items: [
+      { indice: 0, cantidad: 1 },
+      { indice: 1, cantidad: 0 },
+      { indice: 2, cantidad: 0 }
+    ]
+  }, session));
+  assert.equal(partial.estado, 'Parcialmente entregada');
+  assert.throws(() => context.dispatchRequestPartially_({
+    ...request, cantidadesEntregadasEsperadas: [0, 0, 0], items: [{ indice: 0, cantidad: 1 }]
+  }, session), /cambió desde que se consultó/i);
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 2);
+  assert.equal(stockFor(spreadsheet, 'ADAPTADOR'), 1);
+
+  const storedPartial = response(context.getRequests_({}, session)).data[0];
+  assert.equal(storedPartial.items[0].cantidadEntregada, 1);
+  assert.equal(storedPartial.items[1].cantidadEntregada, 0);
+  assert.equal(storedPartial.items[2].cantidadPendiente, 2);
+  context.updateRequestStatus_({ ...request, estado: 'Solicitada', proveedor: 'Proveedor Uno' }, session);
+  assert.deepEqual(requestSheet.rows.slice(1).map(row => row[27]), [0, 2, 1]);
+  context.updateRequestStatus_({ ...request, estado: 'Recibida' }, session);
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 4);
+  assert.equal(stockFor(spreadsheet, 'ADAPTADOR'), 2);
+
+  context.updateRequestStatus_({ ...request, estado: 'Entregada' }, session);
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 0);
+  assert.equal(stockFor(spreadsheet, 'ADAPTADOR'), 0);
+  const completed = response(context.getRequests_({}, session)).data[0];
+  assert.equal(completed.estado, 'Entregada');
+  assert.deepEqual(JSON.parse(JSON.stringify(completed.items.map(item => item.cantidadEntregada))), [2, 3, 2]);
+
+  const movements = spreadsheet.getSheetByName('Registro de Movimientos').rows.slice(1);
+  const receipts = movements.filter(row => row[3] === 'Entrada');
+  const partialDeliveries = movements.filter(row => row[3] === 'Salida' && row[11].includes('Entrega parcial'));
+  const finalDeliveries = movements.filter(row => row[3] === 'Salida' && row[11].includes('Entrega de solicitud'));
+  assert.deepEqual(receipts.map(row => [row[2], row[4]]), [['CARG-USB', 2], ['ADAPTADOR', 1]]);
+  assert.equal(partialDeliveries.reduce((sum, row) => sum + row[4], 0), 1);
+  assert.equal(finalDeliveries.reduce((sum, row) => sum + row[4], 0), 6);
+  const dashboard = response(context.getDashboard_(session)).data;
+  assert.equal(dashboard.valorComprasMes, 60000);
+  assert.equal(dashboard.lineasCompraMes, 2);
+  assert.equal(dashboard.lineasCompraConCostoMes, 2);
+});
+
 test('Communications requests go directly to supplier and close on receipt', () => {
   const { context, spreadsheet } = createRuntime();
   const session = { usuario: 'solicitante', rol: 'usuario' };
@@ -933,6 +1005,9 @@ test('request schema adds email and Gmail thread columns without shifting existi
   assert.equal(sheet.rows[0][23], 'Fecha_Revision_Disponibilidad');
   assert.equal(sheet.rows[0][24], 'Justificacion_Anulacion');
   assert.equal(sheet.rows[0][25], 'Tipo_Solicitud');
+  assert.equal(sheet.rows[0][26], 'Cantidad_Entregada');
+  assert.equal(sheet.rows[0][27], 'Cantidad_Solicitada_Proveedor');
+  assert.equal(sheet.getMaxColumns(), 28);
   assert.deepEqual(JSON.parse(JSON.stringify(sheet.rows[1].slice(0, 20))), JSON.parse(JSON.stringify(oldRow)));
 });
 

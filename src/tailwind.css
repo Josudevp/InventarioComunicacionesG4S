@@ -937,6 +937,19 @@
     @apply border-slate-700 bg-slate-800;
   }
 
+  :root[data-theme="dark"] #app-screen .cap-lot-form {
+    @apply border-slate-700 bg-[#151b2b] text-slate-200;
+  }
+
+  :root[data-theme="dark"] #app-screen .cap-lot-form .equipment-list-heading h3 {
+    @apply text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .cap-lot-form .equipment-list-heading p,
+  :root[data-theme="dark"] #app-screen .cap-lot-form label {
+    @apply text-slate-300;
+  }
+
   :root[data-theme="dark"] #app-screen .equipment-batch-panel .equipment-list-heading h3,
   :root[data-theme="dark"] #app-screen .equipment-select-visible {
     @apply text-slate-200;
@@ -2357,6 +2370,10 @@
     @apply bg-cyan-100 text-cyan-800;
   }
 
+  .status-parcialmente-entregada {
+    @apply bg-orange-100 text-orange-800;
+  }
+
   .status-solicitada,
   .status-reversado {
     @apply bg-amber-100 text-amber-800;
@@ -2384,7 +2401,7 @@
   }
 
   .request-item-line {
-    @apply flex items-center justify-between gap-3 py-2.5 text-sm;
+    @apply flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm;
   }
 
   .request-item-line > span {
@@ -2397,6 +2414,14 @@
 
   .request-item-line b {
     @apply shrink-0 text-sm text-slate-700;
+  }
+
+  .request-dispatch-quantity {
+    @apply mb-0 mt-0 w-36 shrink-0 text-[11px] font-semibold text-slate-600;
+  }
+
+  .request-dispatch-quantity input {
+    @apply mt-1 p-2 text-sm;
   }
 
   .request-cost-field {
@@ -3521,6 +3546,7 @@
   :root[data-theme="dark"] #app-screen .request-card-header time,
   :root[data-theme="dark"] #app-screen .request-card-summary,
   :root[data-theme="dark"] #app-screen .request-item-line small,
+  :root[data-theme="dark"] #app-screen .request-dispatch-quantity,
   :root[data-theme="dark"] #app-screen .request-communications-label small,
   :root[data-theme="dark"] #app-screen .helper-text,
   :root[data-theme="dark"] #app-screen .insights-method-note,
@@ -3533,6 +3559,10 @@
   :root[data-theme="dark"] #app-screen .supplier-lead-panel h3 + p,
   :root[data-theme="dark"] #app-screen .section-heading p {
     @apply text-slate-400;
+  }
+
+  :root[data-theme="dark"] #app-screen .status-parcialmente-entregada {
+    @apply bg-orange-950 text-orange-200;
   }
 
   :root[data-theme="dark"] #app-screen .catalog-table th {

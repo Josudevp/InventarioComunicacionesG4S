@@ -126,6 +126,7 @@ function MovementChart({ rows, months, visibleSeries }) {
 const requestCategories = [
   ['Registrada', 'Registradas', '#3b82f6'],
   ['Revisión de disponibilidad', 'Revisión de disponibilidad', '#22d3ee'],
+  ['Parcialmente entregada', 'Parcialmente entregadas', '#f97316'],
   ['Solicitada', 'Solicitadas', '#0ea5e9'],
   ['Recibida', 'Recibidas', '#06b6d4'],
   ['Entregada', 'Entregadas', '#6366f1'],

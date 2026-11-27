@@ -1,5 +1,5 @@
 
-const CACHE_NAME = 'inventario-v33';
+const CACHE_NAME = 'inventario-v35';
 const BUILD_ASSETS = [];
 const urlsToCache = [
     './',

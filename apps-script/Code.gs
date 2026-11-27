@@ -61,8 +61,8 @@ var CONFIG = {
   radioStatuses: ["Disponible", "En tránsito", "Despachado", "En reparación", "Garantía", "Dañado", "Disposición final"],
   equipmentStatuses: ["Disponible", "Dañado", "Disposición final", "Garantía", "Enviados CAP", "Despachado a puesto"],
   equipmentRegistrationStatuses: ["Disponible", "Dañado", "Disposición final"],
-  requestHeaders: ["ID_Solicitud", "Fecha_Registro", "Registrado_Por", "Cliente", "Regional", "Entregado_A", "ID_Articulo", "Descripcion", "Cantidad", "Estado", "Proveedor", "Fecha_Solicitud_Proveedor", "Fecha_Recepcion", "Fecha_Entrega", "ID_Transaccion_Recepcion", "ID_Transaccion_Entrega", "Observaciones", "Actualizado_Por", "Fecha_Actualizacion", "Costo_Unitario_COP", "Correo_Solicitante", "Gmail_Thread_ID", "Gmail_Thread_URL", "Fecha_Revision_Disponibilidad", "Justificacion_Anulacion", "Tipo_Solicitud"],
-  requestStatuses: ["Registrada", "Revisión de disponibilidad", "Solicitada", "Recibida", "Entregada", "Cerrada", "Anulada"],
+  requestHeaders: ["ID_Solicitud", "Fecha_Registro", "Registrado_Por", "Cliente", "Regional", "Entregado_A", "ID_Articulo", "Descripcion", "Cantidad", "Estado", "Proveedor", "Fecha_Solicitud_Proveedor", "Fecha_Recepcion", "Fecha_Entrega", "ID_Transaccion_Recepcion", "ID_Transaccion_Entrega", "Observaciones", "Actualizado_Por", "Fecha_Actualizacion", "Costo_Unitario_COP", "Correo_Solicitante", "Gmail_Thread_ID", "Gmail_Thread_URL", "Fecha_Revision_Disponibilidad", "Justificacion_Anulacion", "Tipo_Solicitud", "Cantidad_Entregada", "Cantidad_Solicitada_Proveedor"],
+  requestStatuses: ["Registrada", "Revisión de disponibilidad", "Parcialmente entregada", "Solicitada", "Recibida", "Entregada", "Cerrada", "Anulada"],
   movementHeaders: ["ID_Transaccion", "Fecha_Hora", "ID_Articulo", "Tipo_Movimiento", "Cantidad", "Registrado_Por", "Entregado_A_Usuario", "Cliente_Proveedor", "Regional", "Estado", "ID_Transaccion_Relacionada", "Motivo", "Regional_Origen", "Regional_Destino", "Clave_Idempotencia", "Huella_Solicitud", "Justificacion_Anulacion"],
   movementTypes: ["Entrada", "Salida", "Devolucion", "Ajuste positivo", "Ajuste negativo", "Baja por daño"],
   inventoryActiveColumn: 10,
@@ -282,6 +282,7 @@ function doPost(e) {
     if (action === "eliminar_equipo") return deleteEquipment_(data, session);
     if (action === "crear_solicitud") return createRequest_(data, session);
     if (action === "revisar_disponibilidad_solicitud") return checkRequestAvailability_(data, session);
+    if (action === "despachar_solicitud_parcial") return dispatchRequestPartially_(data, session);
     if (action === "vincular_hilo_solicitud") return linkRequestThread_(data, session);
     if (action === "actualizar_estado_solicitud") return updateRequestStatus_(data, session);
     if (action === "procesar_correos_inventario") return processEmailRequests_(session);
@@ -1064,9 +1065,12 @@ function getDashboard_(session) {
         lineas: []
       };
     }
-    requests[requestId].lineas.push({ cantidad: number_(requestRow[8]), costoUnitario: number_(requestRow[19]) });
+    var supplierQuantity = requestRow[27] === "" || requestRow[27] == null
+      ? number_(requestRow[8])
+      : number_(requestRow[27]);
+    requests[requestId].lineas.push({ cantidad: supplierQuantity, costoUnitario: number_(requestRow[19]) });
   }
-  var states = { Registrada: 0, "Revisión de disponibilidad": 0, Solicitada: 0, Recibida: 0, Entregada: 0, Cerrada: 0, Anulada: 0 };
+  var states = { Registrada: 0, "Revisión de disponibilidad": 0, "Parcialmente entregada": 0, Solicitada: 0, Recibida: 0, Entregada: 0, Cerrada: 0, Anulada: 0 };
   Object.keys(requests).forEach(function(id) { states[requests[id].estado] = (states[requests[id].estado] || 0) + 1; });
 
   var now = new Date();
@@ -1112,6 +1116,7 @@ function getDashboard_(session) {
       if (purchaseMonthKeys.indexOf(purchasedMonth) >= 0) purchaseCounts[purchasedMonth]++;
       if (purchasedMonth === monthKey) {
         request.lineas.forEach(function(line) {
+          if (line.cantidad <= 0) return;
           purchaseLinesThisMonth++;
           if (line.costoUnitario > 0) {
             purchaseValueThisMonth += line.cantidad * line.costoUnitario;
@@ -1197,7 +1202,7 @@ function getDashboard_(session) {
       unidades: metrics.unidades,
       stockBajo: metrics.stockBajo,
       agotados: metrics.agotados,
-      solicitudesPendientes: states.Registrada + states["Revisión de disponibilidad"] + states.Solicitada + states.Recibida,
+      solicitudesPendientes: states.Registrada + states["Revisión de disponibilidad"] + states["Parcialmente entregada"] + states.Solicitada + states.Recibida,
       solicitudesPorEstado: states,
       celulares: equipmentMetrics,
       unidadesPorMes: movementMonths.map(function(key) {
@@ -1523,7 +1528,7 @@ function getInventoryInsights_(data, session) {
 
   var requestRows = requestSheet_().getDataRange().getValues();
   var requests = Object.create(null);
-  var openStatuses = ["Registrada", "Revisión de disponibilidad", "Solicitada", "Recibida"];
+  var openStatuses = ["Registrada", "Revisión de disponibilidad", "Parcialmente entregada", "Solicitada", "Recibida"];
   for (var k = 1; k < requestRows.length; k++) {
     var requestRow = requestRows[k];
     var requestId = clean_(requestRow[0], 100);
@@ -1773,6 +1778,16 @@ function getInventoryInsights_(data, session) {
   });
 }
 
+function requestDeliveredQuantity_(row) {
+  var requested = number_(row[8]);
+  if (row[26] === "" || row[26] == null) return String(row[9]) === "Entregada" ? requested : 0;
+  var delivered = Number(row[26]);
+  if (!Number.isInteger(delivered) || delivered < 0 || delivered > requested) {
+    throw new Error("La solicitud contiene una cantidad entregada invalida");
+  }
+  return delivered;
+}
+
 function getRequests_(data, session) {
   var sheet = requestSheet_();
   var rows = sheet.getDataRange().getValues();
@@ -1811,6 +1826,11 @@ function getRequests_(data, session) {
       idArticulo: clean_(row[6], 100),
       descripcion: clean_(row[7], 200),
       cantidad: number_(row[8]),
+      cantidadEntregada: requestDeliveredQuantity_(row),
+      cantidadPendiente: Math.max(0, number_(row[8]) - requestDeliveredQuantity_(row)),
+      cantidadSolicitadaProveedor: row[27] === "" || row[27] == null
+        ? (row[11] ? number_(row[8]) : 0)
+        : number_(row[27]),
       costoUnitario: number_(row[19])
     });
   }
@@ -1894,7 +1914,7 @@ function createRequest_(data, session) {
         throw new Error("Cada linea requiere cliente, regional, destinatario y cantidad valida");
       }
       return [requestId, now, session.usuario, client, lineRegional, lineRecipient, id, item.description, quantity,
-        "Registrada", "", "", "", "", "", "", observations, session.usuario, now, item.cost, requesterEmail, gmailThreadId, gmailThreadUrl, "", "", requestType];
+        "Registrada", "", "", "", "", "", "", observations, session.usuario, now, item.cost, requesterEmail, gmailThreadId, gmailThreadUrl, "", "", requestType, 0, 0];
     });
     var sheet = requestSheet_();
     sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, CONFIG.requestHeaders.length).setValues(rows);
@@ -2167,7 +2187,7 @@ function insertEmailRequest_(extracted, messageId) {
       }
       return [requestId, now, registeredBy, client, regional, recipient, article.id, article.description,
         quantity, "Registrada", "", "", "", "", "", "", observations, registeredBy, now, article.cost,
-        "", "", "", "", "", "Cliente"];
+        "", "", "", "", "", "Cliente", 0, 0];
     });
     if (rows.some(function(row) { return row[4] !== rows[0][4] || row[5] !== rows[0][5]; })) {
       throw new Error("Cada correo debe generar una solicitud para una sola regional y destinatario");
@@ -2210,6 +2230,7 @@ function updateRequestStatus_(data, session) {
     var allowed = {
       Registrada: requestType === "Comunicaciones" ? "Solicitada" : "Revisión de disponibilidad",
       "Revisión de disponibilidad": requestType === "Comunicaciones" ? [] : ["Solicitada", "Entregada"],
+      "Parcialmente entregada": requestType === "Comunicaciones" ? [] : ["Solicitada"],
       Solicitada: requestType === "Comunicaciones" ? "Cerrada" : "Recibida",
       Recibida: "Entregada"
     };
@@ -2233,7 +2254,22 @@ function updateRequestStatus_(data, session) {
     var now = new Date();
     var provider = clean_(data.proveedor, 150) || clean_(rows[0].values[10], 150);
     var unitCosts = [];
+    var supplierQuantities = [];
     if (nextStatus === "Solicitada") {
+      if (requestType === "Comunicaciones") {
+        supplierQuantities = rows.map(function(row) {
+          return Math.max(0, Number(row.values[8]) - requestDeliveredQuantity_(row.values));
+        });
+      } else {
+        var availableByLine = requestAvailabilityByLine_(rows);
+        supplierQuantities = rows.map(function(row, index) {
+          var pending = Math.max(0, Number(row.values[8]) - requestDeliveredQuantity_(row.values));
+          return pending - availableByLine[index];
+        });
+        if (!supplierQuantities.some(function(quantity) { return quantity > 0; })) {
+          throw new Error("Hay disponibilidad suficiente para el despacho; no se puede solicitar al proveedor");
+        }
+      }
       var inventory = inventorySheet_();
       ensureInventoryCostColumn_(inventory);
       var inventoryRows = inventory.getDataRange().getValues();
@@ -2251,15 +2287,17 @@ function updateRequestStatus_(data, session) {
     var receiptTransactionId = String(rows[0].values[14] || "");
     var deliveryTransactionId = String(rows[0].values[15] || "");
     var movementRows = [];
-    if (nextStatus === "Solicitada" && !provider) throw new Error("Indica el proveedor solicitado");
-    if (nextStatus === "Solicitada" && requestType !== "Comunicaciones" && hasRequestStockAvailability_(rows)) {
-      throw new Error("Hay disponibilidad suficiente para el despacho; no se puede solicitar al proveedor");
+    if ((nextStatus === "Solicitada" || nextStatus === "Recibida" || nextStatus === "Cerrada" || nextStatus === "Entregada") &&
+        !requestPendingRows_(rows).length) {
+      throw new Error("La solicitud no tiene unidades pendientes");
     }
+    if (nextStatus === "Solicitada" && !provider) throw new Error("Indica el proveedor solicitado");
     if (nextStatus === "Cerrada" && requestType !== "Comunicaciones") {
       throw new Error("Solo las solicitudes de Comunicaciones se cierran al recepcionar");
     }
     if (nextStatus === "Recibida" || nextStatus === "Cerrada") {
       if (!provider) throw new Error("La solicitud no tiene proveedor registrado");
+      if (!requestSupplierRows_(rows).length) throw new Error("La solicitud no tiene unidades pendientes de recepción del proveedor");
       receiptTransactionId = receiptTransactionId || Utilities.getUuid();
       transactionId = receiptTransactionId;
       if (!rows[0].values[14]) sheet.getRange(rows[0].row, 15, rows.length, 1).setValues(rows.map(function() { return [receiptTransactionId]; }));
@@ -2284,6 +2322,9 @@ function updateRequestStatus_(data, session) {
         receiptTransactionId, deliveryTransactionId, original[16] || "", session.usuario, now];
     });
     sheet.getRange(rows[0].row, 10, updates.length, 10).setValues(updates);
+    if (nextStatus === "Entregada") {
+      sheet.getRange(rows[0].row, 27, rows.length, 1).setValues(rows.map(function(row) { return [number_(row.values[8])]; }));
+    }
     if (nextStatus === "Revisión de disponibilidad") {
       sheet.getRange(rows[0].row, 24, rows.length, 1).setValues(rows.map(function() { return [now]; }));
     }
@@ -2292,6 +2333,9 @@ function updateRequestStatus_(data, session) {
     }
     if (nextStatus === "Solicitada") {
       unitCosts.forEach(function(amount, index) { sheet.getRange(rows[index].row, 20).setValue(amount); });
+      sheet.getRange(rows[0].row, 28, rows.length, 1).setValues(rows.map(function(row, index) {
+        return [supplierQuantities[index]];
+      }));
     }
     return json_({ status: "success", idSolicitud: requestId, estado: nextStatus, idTransaccion: transactionId });
   } finally {
@@ -2314,19 +2358,148 @@ function checkRequestAvailability_(data, session) {
     if (clean_(rows[0].values[25], 30) === "Comunicaciones") {
       throw new Error("Las solicitudes de Comunicaciones se gestionan con proveedor y recepción");
     }
-    if (rows.some(function(row) { return String(row.values[9]) !== "Revisión de disponibilidad"; })) {
-      throw new Error("La solicitud no está en revisión de disponibilidad");
+    if (rows.some(function(row) {
+      return ["Revisión de disponibilidad", "Parcialmente entregada", "Recibida"].indexOf(String(row.values[9])) < 0;
+    })) {
+      throw new Error("La solicitud no está habilitada para revisar disponibilidad");
     }
     if (rows.some(function(row) {
       return !Number.isInteger(Number(row.values[8])) || Number(row.values[8]) < 1 || Number(row.values[8]) > 9999;
     })) {
       throw new Error("La solicitud contiene una cantidad invalida");
     }
-    var available = hasRequestStockAvailability_(rows);
+    var availableByLine = requestAvailabilityByLine_(rows);
+    var lineas = rows.map(function(requestRow, index) {
+      var row = requestRow.values;
+      var requested = number_(row[8]);
+      var delivered = requestDeliveredQuantity_(row);
+      var pending = Math.max(0, requested - delivered);
+      var quantityAvailable = availableByLine[index];
+      return {
+        indice: index,
+        cantidadSolicitada: requested,
+        cantidadEntregada: delivered,
+        cantidadPendiente: pending,
+        disponible: quantityAvailable
+      };
+    });
+    var available = lineas.every(function(line) { return line.disponible >= line.cantidadPendiente; });
     return json_({
       status: "success",
       idSolicitud: requestId,
-      disponible: available
+      disponible: available,
+      lineas: lineas
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function dispatchRequestPartially_(data, session) {
+  var requestId = clean_(data.idSolicitud, 100);
+  var requestedItems = Array.isArray(data.items) ? data.items : [];
+  var expectedDelivered = Array.isArray(data.cantidadesEntregadasEsperadas) ? data.cantidadesEntregadasEsperadas : [];
+  if (!requestId || !requestedItems.length || requestedItems.length > 250) {
+    throw new Error("Solicitud y cantidades a despachar son requeridas");
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = requestSheet_();
+    var values = sheet.getDataRange().getValues();
+    var rows = [];
+    for (var i = 1; i < values.length; i++) {
+      if (String(values[i][0]) === requestId) rows.push({ row: i + 1, values: values[i] });
+    }
+    if (!rows.length) throw new Error("Solicitud no encontrada");
+    var currentStatus = String(rows[0].values[9] || "Registrada");
+    var requestType = clean_(rows[0].values[25], 30) || "Cliente";
+    if (requestType !== "Cliente") throw new Error("Solo las solicitudes de clientes admiten despacho parcial");
+    if (["Revisión de disponibilidad", "Parcialmente entregada", "Recibida"].indexOf(currentStatus) < 0 ||
+        rows.some(function(row) { return String(row.values[9] || "Registrada") !== currentStatus; })) {
+      throw new Error("La solicitud no está habilitada para despacho");
+    }
+    if (expectedDelivered.length !== rows.length || rows.some(function(row, index) {
+      return Number(expectedDelivered[index]) !== requestDeliveredQuantity_(row.values);
+    })) {
+      throw new Error("La solicitud cambió desde que se consultó; actualiza el seguimiento antes de despachar");
+    }
+    if (rows.some(function(row, index) { return index && row.row !== rows[index - 1].row + 1; })) {
+      throw new Error("Las lineas de la solicitud no son contiguas; requiere revision administrativa");
+    }
+
+    var quantitiesByLine = Object.create(null);
+    requestedItems.forEach(function(item) {
+      var index = Number(item.indice);
+      var quantity = Number(item.cantidad);
+      if (!Number.isInteger(index) || index < 0 || index >= rows.length ||
+          Object.prototype.hasOwnProperty.call(quantitiesByLine, index) ||
+          !Number.isInteger(quantity) || quantity < 0 || quantity > 9999) {
+        throw new Error("Las cantidades de despacho no son validas");
+      }
+      quantitiesByLine[index] = quantity;
+    });
+    var dispatchRows = [];
+    var stockChanges = Object.create(null);
+    rows.forEach(function(requestRow, index) {
+      var row = requestRow.values;
+      var requested = Number(row[8]);
+      var delivered = requestDeliveredQuantity_(row);
+      var pending = requested - delivered;
+      var quantity = Number(quantitiesByLine[index] || 0);
+      if (!Number.isInteger(requested) || requested < 1 || requested > 9999 ||
+          !Number.isInteger(delivered) || delivered < 0 || delivered > requested ||
+          quantity > pending) {
+        throw new Error("La solicitud contiene cantidades pendientes invalidas");
+      }
+      if (quantity > 0) {
+        var id = clean_(row[6], 100);
+        dispatchRows.push({ requestRow: requestRow, quantity: quantity });
+        stockChanges[id] = (stockChanges[id] || 0) - quantity;
+      }
+    });
+    if (!dispatchRows.length) throw new Error("Indica al menos una unidad para despachar");
+    var now = new Date();
+    var transactionId = Utilities.getUuid();
+    var inventoryRows = inventorySheet_().getDataRange().getValues();
+    var ledger = calculateStockLedger_(inventoryRows, movementSheet_().getDataRange().getValues());
+    validateStockChanges_(stockChanges, ledger, "despachar solicitud");
+    var movementRows = dispatchRows.map(function(dispatch) {
+      var row = dispatch.requestRow.values;
+      return [transactionId, now, clean_(row[6], 100), "Salida", dispatch.quantity, session.usuario,
+        clean_(row[5], 150), clean_(row[3], 150), clean_(row[4], 100), "Confirmado", "",
+        "Entrega parcial de solicitud " + requestId, "", ""];
+    });
+    ensureRequestTransaction_(movementSheet_(), transactionId, movementRows);
+
+    var deliveredTotals = rows.map(function(requestRow, index) {
+      return requestDeliveredQuantity_(requestRow.values) + Number(quantitiesByLine[index] || 0);
+    });
+    var completed = rows.every(function(requestRow, index) {
+      return deliveredTotals[index] >= Number(requestRow.values[8]);
+    });
+    var nextStatus = completed ? "Entregada" : currentStatus === "Recibida" ? "Recibida" : "Parcialmente entregada";
+    var updates = rows.map(function(requestRow) {
+      var original = requestRow.values;
+      var valuesToUpdate = original.slice(9, 19);
+      valuesToUpdate[0] = nextStatus;
+      if (completed) {
+        valuesToUpdate[4] = now;
+        valuesToUpdate[6] = transactionId;
+      }
+      valuesToUpdate[8] = session.usuario;
+      valuesToUpdate[9] = now;
+      return valuesToUpdate;
+    });
+    sheet.getRange(rows[0].row, 10, updates.length, 10).setValues(updates);
+    sheet.getRange(rows[0].row, 27, rows.length, 1)
+      .setValues(deliveredTotals.map(function(quantity) { return [quantity]; }));
+    return json_({
+      status: "success",
+      idSolicitud: requestId,
+      estado: nextStatus,
+      idTransaccion: transactionId,
+      cantidadesEntregadas: deliveredTotals
     });
   } finally {
     lock.releaseLock();
@@ -4375,6 +4548,10 @@ function requestSheet_() {
   var spreadsheet = mainSpreadsheet_();
   var sheet = sheetWithLegacyName_(CONFIG.requestsSheet, CONFIG.legacyRequestsSheet);
   if (!sheet) sheet = spreadsheet.insertSheet(CONFIG.requestsSheet);
+  var currentColumns = sheet.getMaxColumns();
+  if (currentColumns < CONFIG.requestHeaders.length) {
+    sheet.insertColumnsAfter(currentColumns, CONFIG.requestHeaders.length - currentColumns);
+  }
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, CONFIG.requestHeaders.length).setValues([CONFIG.requestHeaders]);
     setMinimumNumberValidation_(sheet, 9, 1);
@@ -4394,8 +4571,61 @@ function requestSheet_() {
   return sheet;
 }
 
+function requestPendingRows_(requestRows) {
+  return requestRows.flatMap(function(requestRow) {
+    var pending = Number(requestRow.values[8]) - requestDeliveredQuantity_(requestRow.values);
+    if (!Number.isInteger(pending) || pending <= 0) return [];
+    var values = requestRow.values.slice();
+    values[8] = pending;
+    values[26] = 0;
+    return [{ row: requestRow.row, values: values }];
+  });
+}
+
+function requestAvailabilityByLine_(requestRows) {
+  var pendingRows = requestPendingRows_(requestRows);
+  var inventoryRows = inventorySheet_().getDataRange().getValues();
+  var ledger = calculateStockLedger_(inventoryRows, movementSheet_().getDataRange().getValues());
+  var availableByArticle = Object.create(null);
+  pendingRows.forEach(function(requestRow) {
+    var id = clean_(requestRow.values[6], 100);
+    if (!Object.prototype.hasOwnProperty.call(ledger.balances, id)) throw new Error("Articulo no existe: " + id);
+    if (ledger.unknownMovements[id]) {
+      throw new Error("No se puede revisar la disponibilidad de '" + id + "': audita el inventario primero");
+    }
+    if (!Object.prototype.hasOwnProperty.call(availableByArticle, id)) {
+      availableByArticle[id] = Math.max(0, number_(ledger.balances[id]));
+    }
+  });
+  return requestRows.map(function(requestRow) {
+    var row = requestRow.values;
+    var pending = Math.max(0, Number(row[8]) - requestDeliveredQuantity_(row));
+    var id = clean_(row[6], 100);
+    var available = Math.min(pending, availableByArticle[id] || 0);
+    availableByArticle[id] = Math.max(0, (availableByArticle[id] || 0) - available);
+    return available;
+  });
+}
+
+function requestSupplierRows_(requestRows) {
+  return requestRows.flatMap(function(requestRow) {
+    var row = requestRow.values;
+    var pending = Number(row[8]) - requestDeliveredQuantity_(row);
+    var quantity = row[27] === "" || row[27] == null ? pending : Number(row[27]);
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > pending) {
+      throw new Error("La solicitud contiene cantidades de proveedor invalidas");
+    }
+    if (quantity === 0) return [];
+    var values = row.slice();
+    values[8] = quantity;
+    values[26] = 0;
+    return [{ row: requestRow.row, values: values }];
+  });
+}
+
 function buildReceiptMovements_(requestRows, session, provider, transactionId, now) {
-  var totals = requestTotals_(requestRows);
+  var supplierRows = requestSupplierRows_(requestRows);
+  var totals = requestTotals_(supplierRows);
   return Object.keys(totals).map(function(id) {
     return [transactionId, now, id, "Entrada", totals[id], session.usuario, "", provider,
       clean_(requestRows[0].values[4], 100) || "Bogota", "Confirmado", "",
@@ -4404,7 +4634,7 @@ function buildReceiptMovements_(requestRows, session, provider, transactionId, n
 }
 
 function buildDeliveryMovements_(requestRows, session, transactionId, now) {
-  return requestRows.map(function(requestRow) {
+  return requestPendingRows_(requestRows).map(function(requestRow) {
     var row = requestRow.values;
     return [transactionId, now, clean_(row[6], 100), "Salida", number_(row[8]), session.usuario,
       clean_(row[5], 150), clean_(row[3], 150), clean_(row[4], 100), "Confirmado", "",
@@ -4423,8 +4653,9 @@ function requestTotals_(requestRows) {
 }
 
 function validateRequestStock_(requestRows) {
-  if (!hasRequestStockAvailability_(requestRows)) {
-    var totals = requestTotals_(requestRows);
+  var pendingRows = requestPendingRows_(requestRows);
+  if (!hasRequestStockAvailability_(pendingRows)) {
+    var totals = requestTotals_(pendingRows);
     var inventory = inventorySheet_();
     var inventoryRows = inventory.getDataRange().getValues();
     var ledger = calculateStockLedger_(inventoryRows, movementSheet_().getDataRange().getValues());
@@ -4435,10 +4666,11 @@ function validateRequestStock_(requestRows) {
 }
 
 function hasRequestStockAvailability_(requestRows) {
+  var pendingRows = requestPendingRows_(requestRows);
   var inventory = inventorySheet_();
   var inventoryRows = inventory.getDataRange().getValues();
   var ledger = calculateStockLedger_(inventoryRows, movementSheet_().getDataRange().getValues());
-  var totals = requestTotals_(requestRows);
+  var totals = requestTotals_(pendingRows);
   var available = true;
   Object.keys(totals).forEach(function(id) {
     if (!Object.prototype.hasOwnProperty.call(ledger.balances, id)) throw new Error("Articulo no existe: " + id);

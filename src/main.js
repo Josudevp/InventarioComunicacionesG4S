@@ -108,6 +108,8 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         let canManageCatalog = false;
         let canReconcileInventory = false;
         let requestDraft = [];
+        let requestAvailabilityById = Object.create(null);
+        let requestsForRendering = [];
         let alertTimer = null;
         let catalogRequest = null;
         let catalogLoadedAt = 0;
@@ -1645,7 +1647,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             apiRequest({ action: 'obtener_solicitudes', estado: document.getElementById('request-status-filter').value })
                 .then(response => response.json()).then(result => {
                     if (result.status !== 'success') throw new Error(result.message || 'No se pudieron cargar las solicitudes');
-                    window.renderizarSolicitudes(Array.isArray(result.data) ? result.data : []);
+                    requestsForRendering = Array.isArray(result.data) ? result.data : [];
+                    requestAvailabilityById = Object.create(null);
+                    window.renderizarSolicitudes(requestsForRendering);
                 }).catch(error => { list.innerHTML = `<p class="empty-state">${window.escapeHtml(error.message)}</p>`; });
         };
 
@@ -1672,6 +1676,11 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
                 const date = request.fechaRegistro ? new Date(request.fechaRegistro).toLocaleDateString('es-CO') : '';
                 const total = request.items.reduce((sum, item) => sum + Number(item.cantidad || 0), 0);
+                const deliveredTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadEntregada || 0), 0);
+                const pendingTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadPendiente ?? item.cantidad ?? 0), 0);
+                const availability = requestAvailabilityById[request.idSolicitud];
+                const isClientRequest = request.tipoSolicitud !== 'Comunicaciones';
+                const canDispatch = isClientRequest && ['Revisión de disponibilidad', 'Parcialmente entregada', 'Recibida'].includes(request.estado);
                 const accessoryTotals = Array.isArray(request.resumenAccesorios) ? request.resumenAccesorios : [];
                 const clients = [...new Set(request.items.map(item => String(item.cliente || '').trim()).filter(Boolean))];
                 const regions = [...new Set(request.items.map(item => String(item.regional || '').trim()).filter(Boolean))];
@@ -1722,7 +1731,19 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 const lines = request.items.map((item, index) => {
                     const cost = Number(item.costoUnitario) || 0;
                     const itemCost = cost > 0 ? `<small>Costo base: ${new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(cost)}</small>` : '';
-                    return `<div class="request-item-line"><span><strong>${window.escapeHtml(item.descripcion || item.idArticulo)}</strong><small>${window.escapeHtml(item.idArticulo)} · ${window.escapeHtml(item.cliente)} · ${window.escapeHtml(item.regional)} · ${window.escapeHtml(item.entregadoA)}</small>${itemCost}</span><b>${Number(item.cantidad)} u.</b></div>`;
+                    const delivered = Number(item.cantidadEntregada) || 0;
+                    const pending = Number(item.cantidadPendiente ?? Math.max(0, Number(item.cantidad) - delivered));
+                    const lineAvailability = availability?.lineas[index];
+                    const dispatchLine = canDispatch && availability
+                        ? `<label class="request-dispatch-quantity">Despachar (máx. ${Number(lineAvailability?.disponible) || 0})<input type="number" min="0" max="${Number(lineAvailability?.disponible) || 0}" step="1" value="${Number(lineAvailability?.cantidadDespachable) || 0}" data-dispatch-for="${safeId}" data-dispatch-index="${index}" aria-label="Unidades a despachar de ${window.escapeHtml(item.descripcion || item.idArticulo)}"></label>`
+                        : '';
+                    const progress = isClientRequest
+                        ? `<small>Solicitado: ${Number(item.cantidad)} · Entregado: ${delivered} · Pendiente: ${pending}</small>`
+                        : '';
+                    const supplierProgress = isClientRequest && Number(item.cantidadSolicitadaProveedor) > 0
+                        ? `<small>Solicitado al proveedor: ${Number(item.cantidadSolicitadaProveedor)}</small>`
+                        : '';
+                    return `<div class="request-item-line"><span><strong>${window.escapeHtml(item.descripcion || item.idArticulo)}</strong><small>${window.escapeHtml(item.idArticulo)} · ${window.escapeHtml(item.cliente)} · ${window.escapeHtml(item.regional)} · ${window.escapeHtml(item.entregadoA)}</small>${progress}${supplierProgress}${itemCost}</span><b>${Number(item.cantidad)} u.</b>${dispatchLine}</div>`;
                 }).join('');
                 let action = '';
                 if (request.estado === 'Registrada') {
@@ -1730,13 +1751,15 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                         ? `<label class="request-provider-field">Proveedor<select data-provider-for="${safeId}" onchange="window.alternarProveedorSolicitud('${safeId}', this.value)"><option value="CAPMOVIL" selected>CAPMOVIL</option><option value="Otro">Otro…</option></select><input type="text" data-provider-other-for="${safeId}" placeholder="Nombre del proveedor" maxlength="150" hidden></label><button type="button" class="btn-primary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Solicitada', this)">Solicitar al proveedor</button>`
                         : `<button type="button" class="btn-primary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Revisión de disponibilidad', this)">Iniciar revisión de disponibilidad</button>`;
                 } else if (request.estado === 'Revisión de disponibilidad') {
-                    action = `<button type="button" class="btn-primary request-transition" onclick="window.verificarYDespacharSolicitud('${safeId}', this)">Despachar directamente</button><label class="request-provider-field">Proveedor (si no hay disponibilidad)<select data-provider-for="${safeId}" onchange="window.alternarProveedorSolicitud('${safeId}', this.value)"><option value="CAPMOVIL" selected>CAPMOVIL</option><option value="Otro">Otro…</option></select><input type="text" data-provider-other-for="${safeId}" placeholder="Nombre del proveedor" maxlength="150" hidden></label><button type="button" class="btn-secondary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Solicitada', this)">Sin disponibilidad: solicitar al proveedor</button>`;
+                    action = '';
+                } else if (request.estado === 'Parcialmente entregada') {
+                    action = '';
                 } else if (request.estado === 'Solicitada') {
                     action = request.tipoSolicitud === 'Comunicaciones'
                         ? `<button type="button" class="btn-primary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Cerrada', this)">Recepcionar</button>`
                         : `<button type="button" class="btn-primary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Recibida', this)">Registrar recepción</button>`;
                 } else if (request.estado === 'Recibida') {
-                    action = '<button type="button" class="btn-black request-transition" onclick="window.actualizarEstadoSolicitud(\'' + safeId + '\', \'Entregada\', this)">Marcar entregada</button>';
+                    action = '';
                 } else if (request.estado === 'Anulada') {
                     action = '<span class="request-cancelled"><i class="fa-solid fa-ban"></i> Solicitud anulada</span>';
                 } else if (request.estado === 'Entregada') {
@@ -1751,6 +1774,14 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     action = '<span class="request-complete"><i class="fa-solid fa-circle-check"></i> Recepción registrada · solicitud cerrada</span>';
                 } else {
                     action = '<span class="request-complete"><i class="fa-solid fa-circle-check"></i> Entregada</span>';
+                }
+                if (canDispatch) {
+                    action = availability
+                        ? `<button type="button" class="btn-primary request-transition" onclick="window.despacharSolicitudParcial('${safeId}', this)">Despachar cantidades seleccionadas</button>`
+                        : `<button type="button" class="btn-primary request-transition" onclick="window.verificarYDespacharSolicitud('${safeId}', this)">Consultar disponibilidad por artículo</button>`;
+                    if (['Revisión de disponibilidad', 'Parcialmente entregada'].includes(request.estado)) {
+                        action += `<label class="request-provider-field">Proveedor (faltantes)<select data-provider-for="${safeId}" onchange="window.alternarProveedorSolicitud('${safeId}', this.value)"><option value="CAPMOVIL" selected>CAPMOVIL</option><option value="Otro">Otro…</option></select><input type="text" data-provider-other-for="${safeId}" placeholder="Nombre del proveedor" maxlength="150" hidden></label><button type="button" class="btn-secondary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Solicitada', this)">Solicitar unidades pendientes</button>`;
+                    }
                 }
                 if (request.tipoSolicitud !== 'Comunicaciones' && !request.gmailThreadUrl && request.estado !== 'Anulada') {
                     action += `<span class="request-thread-link-control"><label class="request-thread-link-field">Vincular hilo de Gmail (opcional)<input type="url" data-thread-url-for="${safeId}" placeholder="Pega aquí la URL de Gmail" maxlength="500"></label><button type="button" class="btn-secondary request-transition" onclick="window.vincularHiloSolicitud('${safeId}', this)">Vincular</button></span>`;
@@ -1775,7 +1806,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                         </span>
                     </button>
                     <div class="request-card-details" id="${detailsId}" hidden>
-                        <div class="request-card-summary"><span>${request.items.length} líneas</span><strong>${total} unidades</strong>${request.proveedor ? `<span>Proveedor: ${window.escapeHtml(request.proveedor)}</span>` : ''}${request.correoSolicitante ? `<span>Correo: ${window.escapeHtml(request.correoSolicitante)}</span>` : ''}</div>
+                        <div class="request-card-summary"><span>${request.items.length} líneas</span><strong>${total} solicitadas</strong>${isClientRequest ? `<span>${deliveredTotal} entregadas · ${pendingTotal} pendientes</span>` : ''}${request.proveedor ? `<span>Proveedor: ${window.escapeHtml(request.proveedor)}</span>` : ''}${request.correoSolicitante ? `<span>Correo: ${window.escapeHtml(request.correoSolicitante)}</span>` : ''}</div>
                         ${accessorySummary}
                         <div class="request-item-list">${lines}</div>
                         <footer class="request-card-actions">${action}</footer>
@@ -1882,21 +1913,70 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             }
         };
 
+        window.despacharSolicitudParcial = async function(idSolicitud, button) {
+            const inputs = [...document.querySelectorAll(`[data-dispatch-for="${idSolicitud}"]`)];
+            const items = inputs.map(input => ({
+                indice: Number(input.dataset.dispatchIndex),
+                cantidad: Number(input.value)
+            }));
+            if (!items.some(item => Number.isInteger(item.cantidad) && item.cantidad > 0)) {
+                window.mostrarAlerta('Selecciona al menos una unidad disponible para despachar', 'error');
+                return;
+            }
+            const request = requestsForRendering.find(item => item.idSolicitud === idSolicitud);
+            if (!request) {
+                window.mostrarAlerta('No se encontró la solicitud en pantalla. Actualiza el seguimiento e inténtalo de nuevo.', 'error');
+                return;
+            }
+            const dispatchSummary = items.filter(item => item.cantidad > 0).map(item => {
+                const accessory = request.items[item.indice];
+                return `${accessory?.descripcion || accessory?.idArticulo || 'Artículo'}: ${item.cantidad} u.`;
+            });
+            if (!(await window.confirmarAccion(
+                `Se descontarán del inventario estas cantidades:\n${dispatchSummary.join('\n')}`,
+                { titulo: 'Confirmar despacho', confirmLabel: 'Despachar y descontar stock' }
+            ))) return;
+            button.disabled = true;
+            try {
+                const response = await apiRequest({
+                    action: 'despachar_solicitud_parcial',
+                    idSolicitud,
+                    items,
+                    cantidadesEntregadasEsperadas: request.items.map(item => Number(item.cantidadEntregada) || 0)
+                });
+                const result = await response.json();
+                if (result.status !== 'success') throw new Error(result.message || 'No se pudo despachar la solicitud');
+                window.mostrarAlerta(result.estado === 'Entregada'
+                    ? 'Solicitud completada y stock descontado'
+                    : 'Despacho parcial registrado; las unidades pendientes siguen abiertas', 'success');
+                window.cargarSolicitudes();
+                window.cargarCatalogo();
+                window.cargarDashboard();
+            } catch (error) {
+                window.mostrarAlerta(error.message, 'error');
+                window.cargarSolicitudes();
+            } finally {
+                button.disabled = false;
+            }
+        };
+
         window.verificarYDespacharSolicitud = async function(idSolicitud, button) {
             button.disabled = true;
             try {
                 const response = await apiRequest({ action: 'revisar_disponibilidad_solicitud', idSolicitud });
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo verificar la disponibilidad');
+                const lineas = Array.isArray(result.lineas) ? result.lineas : [];
+                requestAvailabilityById[idSolicitud] = {
+                    lineas: lineas.map(line => ({
+                        ...line,
+                        cantidadDespachable: Number(line.disponible) || 0
+                    }))
+                };
+                window.renderizarSolicitudes(requestsForRendering);
                 if (!result.disponible) {
-                    window.mostrarAlerta('No hay stock suficiente para esta solicitud. Indica un proveedor y selecciona “Sin disponibilidad: solicitar al proveedor”.', 'warning');
-                    return;
+                    window.mostrarAlerta('Se muestra el stock disponible por artículo. Puedes despachar una parte o solicitar al proveedor las cantidades pendientes.', 'info');
                 }
-                const accepted = await window.confirmarAccion(
-                    'Hay stock suficiente. Si continúas, la solicitud cambiará a Entregada y se registrará una salida que descontará estas unidades del inventario.',
-                    { titulo: 'Confirmar disponibilidad y despacho', confirmLabel: 'Despachar y descontar stock' }
-                );
-                if (accepted) await window.actualizarEstadoSolicitud(idSolicitud, 'Entregada', button, true);
             } catch (error) {
                 window.mostrarAlerta(error.message, 'error');
             } finally {
@@ -2744,9 +2824,13 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 { header: 'Proveedor', value: ({ solicitud }) => solicitud.proveedor },
                 { header: 'SKU', value: ({ item }) => item.idArticulo },
                 { header: 'Descripción', value: ({ item }) => item.descripcion },
-                { header: 'Cantidad', value: ({ item }) => Number(item.cantidad) || 0 },
+                { header: 'Cantidad solicitada', value: ({ item }) => Number(item.cantidad) || 0 },
+                { header: 'Cantidad entregada', value: ({ item }) => Number(item.cantidadEntregada) || 0 },
+                { header: 'Cantidad pendiente', value: ({ item }) => Number(item.cantidadPendiente) || 0 },
+                { header: 'Solicitado al proveedor', value: ({ item }) => Number(item.cantidadSolicitadaProveedor) || 0 },
                 { header: 'Costo unitario (COP)', value: ({ item }) => Number(item.costoUnitario) > 0 ? Number(item.costoUnitario) : '' },
-                { header: 'Total línea (COP)', value: ({ item }) => Number(item.costoUnitario) > 0 ? (Number(item.cantidad) || 0) * Number(item.costoUnitario) : '' },
+                { header: 'Total solicitado (COP)', value: ({ item }) => Number(item.costoUnitario) > 0 ? (Number(item.cantidad) || 0) * Number(item.costoUnitario) : '' },
+                { header: 'Total proveedor (COP)', value: ({ item }) => Number(item.costoUnitario) > 0 ? (Number(item.cantidadSolicitadaProveedor) || 0) * Number(item.costoUnitario) : '' },
                 { header: 'Cliente', value: ({ item }) => item.cliente },
                 { header: 'Regional', value: ({ item }) => item.regional },
                 { header: 'Entregado a', value: ({ item }) => item.entregadoA },
@@ -3381,6 +3465,65 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             XLSX.writeFile(workbook, `Salida_CAPMOVIL_${tipo}_${reportFileDate()}.xlsx`, { compression: true });
         };
 
+        window.copiarPlantillaCorreoSalidaCap = async function(items, tipo, fechaSalida, lotId) {
+            const motivo = tipo === 'reparacion' ? 'reparación' : 'venta definitiva de repuestos';
+            const rows = items.map(item => `${item.modelo || ''}\t${item.imei || ''}\t${item.danoReparacion || ''}`);
+            const emailBody = [
+                'Buen día,',
+                '',
+                'Cordial saludo,',
+                '',
+                `Se informa la salida a CAPMOVIL de ${items.length} ${items.length === 1 ? 'equipo' : 'equipos'} para ${motivo}.`,
+                `Fecha de salida: ${fechaSalida}`,
+                `Lote: ${lotId}`,
+                '',
+                'Modelo\tIMEI\tDaño / reparación',
+                ...rows,
+                '',
+                'Quedo atento a sus comentarios,',
+                '',
+                'Muchas gracias.'
+            ].join('\n');
+            const escapeHtml = value => window.escapeHtml(String(value || ''));
+            const htmlRows = items.map(item => `
+                <tr>
+                    <td style="border:1px solid #999;padding:6px 8px;">${escapeHtml(item.modelo)}</td>
+                    <td style="border:1px solid #999;padding:6px 8px;">${escapeHtml(item.imei)}</td>
+                    <td style="border:1px solid #999;padding:6px 8px;">${escapeHtml(item.danoReparacion)}</td>
+                </tr>`).join('');
+            const emailHtml = `
+                <p>Buen día,</p>
+                <p>Cordial saludo,</p>
+                <p>Se informa la salida a CAPMOVIL de <strong>${items.length} ${items.length === 1 ? 'equipo' : 'equipos'}</strong> para ${escapeHtml(motivo)}.</p>
+                <p>Fecha de salida: ${escapeHtml(fechaSalida)}<br>Lote: ${escapeHtml(lotId)}</p>
+                <table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;">
+                    <thead><tr>
+                        <th style="border:1px solid #999;background:#d9eaf7;padding:6px 8px;text-align:left;">Modelo</th>
+                        <th style="border:1px solid #999;background:#d9eaf7;padding:6px 8px;text-align:left;">IMEI</th>
+                        <th style="border:1px solid #999;background:#d9eaf7;padding:6px 8px;text-align:left;">Daño / reparación</th>
+                    </tr></thead>
+                    <tbody>${htmlRows}</tbody>
+                </table>
+                <p>Quedo atento a sus comentarios,</p>
+                <p>Muchas gracias.</p>`;
+            try {
+                if (navigator.clipboard.write && typeof ClipboardItem === 'function') {
+                    await navigator.clipboard.write([
+                        new ClipboardItem({
+                            'text/html': new Blob([emailHtml], { type: 'text/html' }),
+                            'text/plain': new Blob([emailBody], { type: 'text/plain' })
+                        })
+                    ]);
+                } else {
+                    await navigator.clipboard.writeText(emailBody);
+                }
+                return true;
+            } catch (error) {
+                console.error('No se pudo copiar la plantilla de salida a CAPMOVIL:', error);
+                return window.prompt('Copia esta plantilla y pégala en el correo:', emailBody) !== null;
+            }
+        };
+
         window.descargarExcelLoteCap = async function(lotId, lotType) {
             const lot = lotType === 'reparacion'
                 ? capRepairLotsForExport.find(item => item.idLote === lotId)
@@ -3936,7 +4079,6 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const date = document.getElementById('cap-lot-delivery-date').value;
             const deliveredBy = document.getElementById('cap-lot-delivered-by').value.trim();
             const receivedBy = document.getElementById('cap-lot-received-by').value.trim();
-            const evidence = document.getElementById('cap-lot-evidence').value.trim();
             const feedback = document.getElementById('equipment-bulk-feedback');
             if (!ids.length || !date || !deliveredBy || !receivedBy) {
                 feedback.textContent = 'Completa la fecha y los responsables del lote.';
@@ -3952,15 +4094,21 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     fechaEntrega: date,
                     responsableEntrega: deliveredBy,
                     responsableRecibe: receivedBy,
-                    evidencia: evidence
+                    evidencia: document.getElementById('cap-lot-evidence').value.trim()
                 });
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo registrar el lote');
-                await window.exportarSalidaCelularesCap(selected, 'disposicion_final', date);
+                const emailCopied = await window.copiarPlantillaCorreoSalidaCap(selected, 'disposicion_final', date, result.idLote);
                 selectedEquipmentIds.clear();
                 document.getElementById('cap-lot-form').hidden = true;
                 feedback.classList.remove('is-error');
-                feedback.textContent = `Lote ${result.idLote} registrado: ${result.equipos} equipos vendidos a CAP.`;
+                feedback.textContent = `Lote ${result.idLote} registrado: ${result.equipos} equipos vendidos a CAP.${emailCopied ? ' Plantilla de correo copiada.' : ' No se pudo copiar la plantilla de correo.'}`;
+                try {
+                    await window.exportarSalidaCelularesCap(selected, 'disposicion_final', date);
+                } catch (error) {
+                    console.error('No se pudo descargar el Excel del lote CAP:', error);
+                    feedback.textContent += ` No se pudo descargar el Excel: ${error.message}`;
+                }
                 window.cargarEquipos();
             } catch (error) {
                 feedback.textContent = error.message;
@@ -3977,7 +4125,6 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const date = document.getElementById('repair-lot-delivery-date').value;
             const deliveredBy = document.getElementById('repair-lot-delivered-by').value.trim();
             const receivedBy = document.getElementById('repair-lot-received-by').value.trim();
-            const evidence = document.getElementById('repair-lot-evidence').value.trim();
             const feedback = document.getElementById('equipment-bulk-feedback');
             if (!ids.length || !date || !deliveredBy || !receivedBy) {
                 feedback.textContent = 'Completa la fecha y los responsables del lote de reparación.';
@@ -3992,16 +4139,21 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     ids,
                     fechaEntrega: date,
                     responsableEntrega: deliveredBy,
-                    responsableRecibe: receivedBy,
-                    evidencia: evidence
+                    responsableRecibe: receivedBy
                 });
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo registrar el lote');
-                await window.exportarSalidaCelularesCap(selected, 'reparacion', date);
+                const emailCopied = await window.copiarPlantillaCorreoSalidaCap(selected, 'reparacion', date, result.idLote);
                 selectedEquipmentIds.clear();
                 document.getElementById('repair-lot-form').hidden = true;
                 feedback.classList.remove('is-error');
-                feedback.textContent = `Lote ${result.idLote} registrado: ${result.equipos} equipos enviados a reparación.`;
+                feedback.textContent = `Lote ${result.idLote} registrado: ${result.equipos} equipos enviados a reparación.${emailCopied ? ' Plantilla de correo copiada.' : ' No se pudo copiar la plantilla de correo.'}`;
+                try {
+                    await window.exportarSalidaCelularesCap(selected, 'reparacion', date);
+                } catch (error) {
+                    console.error('No se pudo descargar el Excel del lote de reparación:', error);
+                    feedback.textContent += ` No se pudo descargar el Excel: ${error.message}`;
+                }
                 await Promise.all([window.cargarEquipos(), window.cargarCapMovil()]);
             } catch (error) {
                 feedback.textContent = error.message;
