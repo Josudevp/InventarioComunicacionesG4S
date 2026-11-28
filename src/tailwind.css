@@ -82,6 +82,46 @@
   }
 }
 
+.back-to-top {
+  display: none;
+}
+
+.back-to-top[hidden] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .back-to-top:not([hidden]) {
+    position: fixed;
+    z-index: 1000;
+    left: 50%;
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.25rem;
+    height: 3.25rem;
+    min-height: 3.25rem;
+    margin: 0;
+    padding: 0;
+    transform: translateX(-50%);
+    border: 1px solid rgb(255 255 255 / 35%);
+    border-radius: 9999px;
+    background: #ee1c25;
+    color: #fff;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 35%);
+  }
+
+  .back-to-top:not([hidden]):active {
+    transform: translateX(-50%) scale(.96);
+  }
+
+  :root[data-theme="dark"] .back-to-top:not([hidden]) {
+    background: #e11d2e;
+    color: #fff;
+  }
+}
+
 @layer components {
   .navbar {
     @apply sticky top-0 z-50 flex items-center justify-between gap-6 border-b border-slate-700 bg-[#090d17] px-8 py-3 text-slate-100 shadow-sm;
@@ -90,6 +130,10 @@
 
   .navbar-actions {
     @apply flex shrink-0 items-center gap-2;
+  }
+
+  .mobile-menu-toggle {
+    display: none;
   }
 
   .header-report-link {
@@ -155,6 +199,10 @@
 
   .module-select-actions {
     @apply mt-6 flex justify-center gap-3;
+  }
+
+  .module-select-actions button {
+    @apply m-0 h-11 min-h-11 min-w-0 flex-1;
   }
 
   .module-switch-button {
@@ -1132,10 +1180,6 @@
 
   .btn-icon {
     @apply m-0 h-12 w-12 shrink-0 rounded-lg bg-black p-0 text-xl;
-  }
-
-  #reader {
-    @apply mt-4 hidden w-full overflow-hidden rounded-xl border-[3px] border-g4s-red;
   }
 
   .radio-group {
@@ -3204,6 +3248,17 @@
   }
 }
 
+@media (max-width: 640px) {
+  #app-screen .equipment-summary-stat:last-child {
+    grid-column: auto;
+  }
+
+  #app-screen .navbar-actions.is-open .theme-toggle span,
+  #radio-app-screen .navbar-actions.is-open .theme-toggle span {
+    clip-path: none;
+  }
+}
+
 @layer components {
   :root[data-theme="dark"] {
     --g4s-black: #f8fafc;
@@ -3317,6 +3372,49 @@
 
   :root[data-theme="dark"] .tab.active {
     @apply border-cyan-400 text-cyan-300;
+  }
+
+  :root[data-theme="dark"] #app-screen .history-switcher {
+    @apply border-slate-700 bg-slate-900;
+  }
+
+  :root[data-theme="dark"] #app-screen .history-switch {
+    @apply text-slate-400;
+  }
+
+  :root[data-theme="dark"] #app-screen .history-switch.active {
+    @apply bg-slate-700 text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .history-table tbody tr:nth-child(even),
+  :root[data-theme="dark"] #app-screen .catalog-table tbody tr:nth-child(even) {
+    @apply bg-slate-800/40;
+  }
+
+  :root[data-theme="dark"] #app-screen .history-table tbody tr:hover,
+  :root[data-theme="dark"] #app-screen .catalog-table tbody tr:hover {
+    @apply bg-slate-700/60;
+  }
+
+  :root[data-theme="dark"] #app-screen .movement-type,
+  :root[data-theme="dark"] #app-screen .movement-quantity {
+    @apply bg-slate-700 text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .status-confirmado,
+  :root[data-theme="dark"] #app-screen .status-entregada,
+  :root[data-theme="dark"] #app-screen .status-recibida {
+    @apply bg-emerald-950 text-emerald-200;
+  }
+
+  :root[data-theme="dark"] #app-screen .status-anulado,
+  :root[data-theme="dark"] #app-screen .status-reversado,
+  :root[data-theme="dark"] #app-screen .status-solicitada {
+    @apply bg-red-950 text-red-200;
+  }
+
+  :root[data-theme="dark"] #app-screen .history-pagination {
+    @apply text-slate-300;
   }
 
   :root[data-theme="dark"] #dashboard-title,
@@ -3894,6 +3992,12 @@
     @apply border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700;
   }
 
+  :root[data-theme="dark"] #app-screen .logout-button,
+  :root[data-theme="dark"] #radio-app-screen .logout-button,
+  :root[data-theme="dark"] .module-select-actions .btn-secondary:not(.theme-toggle) {
+    @apply border-slate-500 bg-slate-800 text-slate-100 hover:bg-slate-700;
+  }
+
   :root[data-theme="dark"] button:focus-visible {
     @apply border-cyan-400 bg-slate-800 ring-cyan-400/20;
   }
@@ -3907,8 +4011,398 @@
       @apply px-2;
     }
 
-    .navbar-actions .theme-toggle span {
+    .navbar-actions:not(.is-open) .theme-toggle span {
       @apply sr-only;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .navbar {
+      @apply gap-3 px-4;
+    }
+
+    .navbar-actions {
+      @apply flex-wrap justify-end;
+    }
+
+    .container {
+      @apply px-4;
+    }
+
+    .equipment-form {
+      @apply grid-cols-2;
+    }
+
+    .module-select-shell {
+      @apply p-6;
+    }
+
+    .catalog-table-wrap {
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+    }
+  }
+
+  @media (max-width: 640px) {
+    #module-select-screen {
+      @apply items-center justify-center px-3 py-5;
+      min-height: 100svh;
+    }
+
+    .module-select-shell {
+      @apply p-4;
+    }
+
+    .module-select-header h1 {
+      @apply text-xl;
+    }
+
+    .module-select-header > p:last-child {
+      @apply text-xs leading-5;
+    }
+
+    .module-choice-grid {
+      @apply mt-5 grid-cols-1 gap-2;
+    }
+
+    .module-choice-card {
+      @apply min-h-0 grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-3 text-left;
+    }
+
+    .module-choice-card > i {
+      @apply row-span-2 self-center text-2xl;
+    }
+
+    .module-choice-card > strong {
+      @apply text-base;
+    }
+
+    .module-choice-card > span {
+      @apply text-left text-xs leading-4;
+    }
+
+    .module-select-actions {
+      @apply gap-2;
+    }
+
+    .module-select-actions button {
+      @apply px-2 py-0 text-xs;
+    }
+
+    .navbar {
+      @apply relative flex-wrap items-center gap-2 px-3 py-2;
+    }
+
+    .navbar > div:first-child {
+      @apply min-w-0 flex-1;
+    }
+
+    .mobile-menu-toggle {
+      @apply m-0 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-600 bg-slate-800 p-0 text-slate-100;
+    }
+
+    .brand {
+      @apply min-w-0;
+    }
+
+    .brand h2 {
+      @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
+    }
+
+    .user-info {
+      @apply max-w-full overflow-hidden text-ellipsis whitespace-nowrap;
+    }
+
+    .navbar-actions {
+      display: none;
+    }
+
+    .navbar-actions.is-open {
+      @apply flex flex-col items-stretch gap-1.5 rounded-xl border border-slate-700 bg-[#111827] p-2 shadow-xl shadow-slate-950/30;
+      position: absolute;
+      top: calc(100% + .35rem);
+      right: .5rem;
+      z-index: 60;
+      width: min(15rem, calc(100vw - 1rem));
+    }
+
+    .navbar-actions.is-open > button {
+      @apply m-0 min-h-11 w-full justify-start px-3 py-2 text-left text-xs;
+    }
+
+    .navbar-actions.is-open .theme-toggle span {
+      position: static;
+      width: auto;
+      height: auto;
+      margin: 0;
+      overflow: visible;
+      clip: auto;
+      clip-path: none;
+      white-space: normal;
+    }
+
+    .tab-bar .tab {
+      @apply min-h-11 px-3 text-xs;
+    }
+
+    .container {
+      @apply px-3 pt-4;
+    }
+
+    .container,
+    #app-screen main,
+    #radio-app-screen main,
+    .card,
+    .dashboard-panel,
+    .catalog-toolbar,
+    .history-filter-toolbar {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .catalog-toolbar input,
+    .catalog-toolbar select {
+      flex: 1 1 100%;
+      min-width: 0;
+    }
+
+    .equipment-form,
+    .radio-form-grid,
+    .cap-lot-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .history-switcher {
+      gap: 4px;
+    }
+
+    .history-switch {
+      @apply min-w-0 px-2 py-2.5 text-xs;
+    }
+
+    .history-filter-popover {
+      max-width: calc(100vw - 16px);
+      max-height: calc(100dvh - 16px);
+    }
+
+    .image-modal {
+      @apply p-3;
+    }
+
+    .image-modal-content {
+      @apply p-3;
+    }
+
+    #tab-capmovil .capmovil-dashboard-grid {
+      grid-auto-rows: auto;
+    }
+
+    .equipment-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: stretch;
+      gap: .6rem;
+    }
+
+    .equipment-summary-stat {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto 1fr auto;
+      align-items: center;
+      min-width: 0;
+      min-height: 6rem;
+      gap: .25rem .5rem;
+      padding: .65rem .75rem;
+    }
+
+    .equipment-summary-stat span {
+      grid-column: 1 / -1;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+    }
+
+    .equipment-summary-stat strong {
+      grid-column: 1;
+      grid-row: 2;
+      font-size: clamp(1.25rem, 6vw, 1.6rem);
+    }
+
+    .equipment-summary-note {
+      grid-column: 1 / -1;
+      line-height: 1.3;
+      overflow-wrap: anywhere;
+    }
+
+    .equipment-summary-stat:last-child {
+      grid-column: auto;
+    }
+
+    .catalog-table-wrap {
+      overflow: visible;
+      border: 0;
+      border-radius: 0;
+    }
+
+    #app-screen table,
+    #radio-app-screen table {
+      width: 100%;
+      min-width: 0 !important;
+      table-layout: fixed;
+    }
+
+    #app-screen table th,
+    #app-screen table td,
+    #radio-app-screen table th,
+    #radio-app-screen table td {
+      padding: .4rem .3rem;
+      overflow-wrap: anywhere;
+      font-size: .68rem;
+    }
+
+    #app-screen table:has(tbody td[data-label]),
+    #radio-app-screen table:has(tbody td[data-label]) {
+      display: block !important;
+      border-collapse: separate;
+    }
+
+    #app-screen table:has(tbody td[data-label]) thead,
+    #radio-app-screen table:has(tbody td[data-label]) thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody,
+    #radio-app-screen table:has(tbody td[data-label]) tbody {
+      display: grid;
+      gap: .65rem;
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody tr,
+    #radio-app-screen table:has(tbody td[data-label]) tbody tr {
+      display: grid !important;
+      min-width: 0;
+      padding: .45rem .7rem;
+      border: 1px solid #d9dee7;
+      border-radius: .8rem;
+      background: white;
+      box-shadow: 0 2px 6px rgb(15 23 42 / 7%);
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody td,
+    #radio-app-screen table:has(tbody td[data-label]) tbody td {
+      display: grid !important;
+      grid-template-columns: minmax(5.25rem, 38%) minmax(0, 1fr);
+      align-items: start;
+      gap: .5rem;
+      min-width: 0;
+      padding: .45rem 0;
+      border-bottom: 1px solid #e2e8f0;
+      overflow-wrap: anywhere;
+      font-size: .75rem;
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody td:last-child,
+    #radio-app-screen table:has(tbody td[data-label]) tbody td:last-child {
+      border-bottom: 0;
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody td::before,
+    #radio-app-screen table:has(tbody td[data-label]) tbody td::before {
+      content: attr(data-label);
+      color: #64748b;
+      font-size: .65rem;
+      font-weight: 800;
+      line-height: 1.35;
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody td > *,
+    #radio-app-screen table:has(tbody td[data-label]) tbody td > * {
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    #app-screen table:has(tbody td[data-label]) tbody td button,
+    #radio-app-screen table:has(tbody td[data-label]) tbody td button {
+      width: auto;
+      min-height: 2.25rem;
+      margin: 0;
+      padding: .45rem .6rem;
+      font-size: .68rem;
+    }
+
+    .equipment-table .equipment-state-actions {
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .equipment-table .equipment-state-actions select {
+      flex: 1 1 100%;
+      width: 100%;
+    }
+
+    .equipment-table .equipment-state-actions button {
+      width: 2.25rem;
+      min-width: 2.25rem;
+      margin: 0;
+    }
+
+    :root[data-theme="dark"] #app-screen table:has(tbody td[data-label]) tbody tr,
+    :root[data-theme="dark"] #radio-app-screen table:has(tbody td[data-label]) tbody tr {
+      border-color: #334155;
+      background: #151b2b;
+    }
+
+    :root[data-theme="dark"] #app-screen table:has(tbody td[data-label]) tbody td,
+    :root[data-theme="dark"] #radio-app-screen table:has(tbody td[data-label]) tbody td {
+      border-color: #334155;
+      color: #e2e8f0;
+    }
+
+    :root[data-theme="dark"] #app-screen table:has(tbody td[data-label]) tbody td::before,
+    :root[data-theme="dark"] #radio-app-screen table:has(tbody td[data-label]) tbody td::before {
+      color: #94a3b8;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .container {
+      @apply px-2;
+    }
+
+    .navbar {
+      @apply px-2;
+    }
+
+    .brand-logo {
+      @apply w-20;
+    }
+
+    .navbar h2 {
+      @apply text-sm;
+    }
+
+    .navbar-actions {
+      @apply gap-1;
+    }
+
+    .navbar-actions .module-switch-button,
+    .navbar-actions .logout-button {
+      @apply px-2 text-[11px];
+    }
+
+    .module-select-shell {
+      @apply p-3;
+    }
+
+    .card {
+      @apply p-3;
     }
   }
 }

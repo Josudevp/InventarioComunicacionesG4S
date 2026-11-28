@@ -46,7 +46,7 @@ npm run preview
 ## Funciones de la aplicación
 
 * Inicio de sesión en bóveda separada, cambio de contraseña y cierre de sesión por inactividad.
-* Búsqueda del catálogo con Choices.js, alta y edición de accesorios y lectura de códigos QR cuando el dispositivo permite el acceso a la cámara.
+* Búsqueda del catálogo con Choices.js, alta y edición de accesorios.
 * Inventario independiente de celulares devueltos, identificado por serial, con fecha de recepción, modelo, daño/reparación, estado operativo y bitácora de cambios de estado.
 * Selector de sección después del inicio de sesión para ingresar al inventario de celulares o al módulo independiente de radios.
 * Inventario de radios separado por serial, con sección propia de accesorios por modelo. La importación administrativa toma «Inventario Maestro» como estado actual y guarda por separado «Registro de Despachos»; las cantidades del campo Serial se clasifican como despachos de accesorios, sin serial de radio ni asociación ficticia. El historial no modifica existencias automáticamente.

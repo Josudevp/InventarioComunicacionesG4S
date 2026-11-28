@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#111111">
     <meta name="description" content="Gestión segura del inventario de comunicaciones G4S">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <meta http-equiv="Permissions-Policy" content="camera=(self), microphone=(), geolocation=()">
+    <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=()">
     <link rel="icon" href="assets/favicon.ico" sizes="16x16" type="image/x-icon">
     <link rel="apple-touch-icon" href="assets/g4s-logo-.svg">
 </head>
@@ -77,12 +77,12 @@
                 <button type="button" class="module-choice-card" data-module-choice="celulares">
                     <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i>
                     <strong>Celulares</strong>
-                    <span>Inventario de celulares, CAPMOVIL y movimientos de accesorios.</span>
+                    <span>Celulares, CAPMOVIL y accesorios.</span>
                 </button>
                 <button type="button" class="module-choice-card" data-module-choice="radios">
                     <i class="fa-solid fa-walkie-talkie" aria-hidden="true"></i>
                     <strong>Radios</strong>
-                    <span>Inventario por serial e historial independiente de despachos.</span>
+                    <span>Radios por serial y control de despachos.</span>
                 </button>
             </div>
             <div class="module-select-actions">
@@ -119,7 +119,8 @@
                 <div class="brand"><img data-app-logo src="assets/LOGO_G4S.jpg" alt="G4S" class="brand-logo"><h2>Inventario Comunicaciones</h2></div>
                 <div class="user-info" id="user-email">cargando...</div>
             </div>
-            <div class="navbar-actions">
+            <button type="button" class="mobile-menu-toggle" data-mobile-menu-toggle aria-controls="app-navbar-actions" aria-expanded="false" aria-label="Abrir menú de opciones"><i class="fa-solid fa-bars" aria-hidden="true"></i></button>
+            <div class="navbar-actions" id="app-navbar-actions">
                 <button type="button" class="btn-secondary module-switch-button" onclick="window.cambiarModulo()" aria-label="Cambiar al inventario de radios"><i class="fa-solid fa-radio" aria-hidden="true"></i> Ir a Radios</button>
                 <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">
                     <i class="fa-solid fa-moon" aria-hidden="true"></i><span data-theme-label>Modo oscuro</span>
@@ -261,10 +262,7 @@
                             </select>
                         </div>
                         <button type="button" class="btn-icon" id="btn-add-search" aria-label="Agregar accesorio seleccionado"><i class="fa-solid fa-plus"></i></button>
-                        <span class="helper-text" style="align-self:center; margin:0;">o escanea</span>
-                        <button type="button" class="btn-icon" id="btn-camera" aria-label="Escanear accesorio con cámara"><i class="fa-solid fa-qrcode" aria-hidden="true"></i></button>
                     </div>
-                    <div id="reader"></div>
                 </div>
 
                 <div class="card" id="items-card">
@@ -891,7 +889,8 @@
                 <div class="brand"><img data-app-logo src="assets/LOGO_G4S.jpg" alt="G4S" class="brand-logo"><h2>Inventario de Radios</h2></div>
                 <div class="user-info" id="radio-user-email">cargando...</div>
             </div>
-            <div class="navbar-actions">
+            <button type="button" class="mobile-menu-toggle" data-mobile-menu-toggle aria-controls="radio-navbar-actions" aria-expanded="false" aria-label="Abrir menú de opciones"><i class="fa-solid fa-bars" aria-hidden="true"></i></button>
+            <div class="navbar-actions" id="radio-navbar-actions">
                 <button type="button" class="btn-secondary module-switch-button" onclick="window.cambiarModulo()" aria-label="Cambiar al inventario de celulares"><i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i> Ir a Celulares</button>
                 <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">
                     <i class="fa-solid fa-moon" aria-hidden="true"></i><span data-theme-label>Modo oscuro</span>
@@ -991,6 +990,11 @@
             </section>
         </main>
     </div>
+
+    <button type="button" id="back-to-top" class="back-to-top" aria-label="Volver arriba" title="Volver arriba" hidden>
+        <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+        <span class="sr-only">Volver arriba</span>
+    </button>
 
     <script type="module" src="./src/main.js"></script>
 </body>

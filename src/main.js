@@ -89,6 +89,73 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             });
         });
 
+        const mobileMenuToggleButtons = document.querySelectorAll('[data-mobile-menu-toggle]');
+        mobileMenuToggleButtons.forEach(toggle => {
+            const menu = document.getElementById(toggle.getAttribute('aria-controls'));
+            if (!menu) throw new Error('No se encontró el menú asociado al botón móvil.');
+            const closeMenu = () => {
+                menu.classList.remove('is-open');
+                toggle.setAttribute('aria-expanded', 'false');
+                toggle.setAttribute('aria-label', 'Abrir menú de opciones');
+            };
+            toggle.addEventListener('click', () => {
+                const isOpen = menu.classList.toggle('is-open');
+                toggle.setAttribute('aria-expanded', String(isOpen));
+                toggle.setAttribute('aria-label', isOpen ? 'Cerrar menú de opciones' : 'Abrir menú de opciones');
+            });
+            menu.addEventListener('click', event => {
+                if (event.target.closest('button')) closeMenu();
+            });
+            document.addEventListener('click', event => {
+                if (event.target instanceof Node && !toggle.closest('.navbar').contains(event.target)) closeMenu();
+            });
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && menu.classList.contains('is-open')) {
+                    closeMenu();
+                    toggle.focus();
+                }
+            });
+        });
+
+        const labelResponsiveTable = table => {
+            const headers = Array.from(table.tHead?.rows[0]?.cells || [], cell =>
+                cell.textContent.replace(/\s+/g, ' ').trim()
+            );
+            Array.from(table.tBodies).forEach(body => {
+                Array.from(body.rows).forEach(row => {
+                    Array.from(row.cells).forEach((cell, index) => {
+                        if (cell.hasAttribute('data-label') || cell.colSpan > 1 || !headers[index]) return;
+                        cell.dataset.label = headers[index];
+                    });
+                });
+            });
+        };
+        const responsiveTableObserver = new MutationObserver(records => {
+            const changedTables = new Set(records.map(record => record.target.closest('table')).filter(Boolean));
+            changedTables.forEach(labelResponsiveTable);
+        });
+        document.querySelectorAll('table').forEach(table => {
+            labelResponsiveTable(table);
+            Array.from(table.tBodies).forEach(body => {
+                responsiveTableObserver.observe(body, { childList: true, subtree: true });
+            });
+        });
+
+        const backToTopButton = document.getElementById('back-to-top');
+        const mobileViewport = window.matchMedia('(max-width: 640px)');
+        const updateBackToTopVisibility = () => {
+            backToTopButton.hidden = !mobileViewport.matches || window.scrollY < 300;
+        };
+        window.addEventListener('scroll', updateBackToTopVisibility, { passive: true });
+        window.addEventListener('resize', updateBackToTopVisibility);
+        backToTopButton.addEventListener('click', () => {
+            window.scrollTo({
+                top: 0,
+                behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+            });
+        });
+        updateBackToTopVisibility();
+
         if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').then(() => console.log("PWA SW Registrado v11")); }
 
         const loginScreen = document.getElementById('login-screen');
@@ -107,9 +174,7 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             let equipmentDamageChoiceInstance = null;
             let requestChoiceInstances = [];
             let distributionChoiceInstances = [];
-        let Html5QrcodeScanner = null;
         let carrito = [];
-        let html5QrcodeScanner = null;
         let catalogoActual = [];
         let equipmentRows = [];
         let radioRows = [];
@@ -544,10 +609,6 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             editChoicesInstance = null;
             requestChoiceInstances = [];
             distributionChoiceInstances = [];
-            if (html5QrcodeScanner) {
-                html5QrcodeScanner.clear().catch(error => console.warn('No se pudo detener el escáner:', error));
-                html5QrcodeScanner = null;
-            }
             document.getElementById('items-list').innerHTML = '<li class="empty-cart-state" aria-live="polite">No hay ítems seleccionados</li>';
             document.querySelectorAll('#app-screen input[type="text"], #app-screen input[type="number"]').forEach(input => { input.value = ''; });
             document.getElementById('app-screen').style.display = 'none';
@@ -1446,28 +1507,6 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             review.style.display = 'block';
             document.getElementById('items-card').style.display = 'block';
             window.renderizarCarrito();
-        });
-
-        document.getElementById('btn-camera').addEventListener('click', async () => {
-            const reader = document.getElementById('reader');
-            if(reader.style.display === "block") { if(html5QrcodeScanner) html5QrcodeScanner.clear(); reader.style.display = "none"; return; }
-            reader.style.display = "block";
-            const cameraButton = document.getElementById('btn-camera');
-            cameraButton.disabled = true;
-            const originalLabel = cameraButton.innerHTML;
-            cameraButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
-            try {
-                if (!Html5QrcodeScanner) ({ Html5QrcodeScanner } = await import('html5-qrcode'));
-            } catch (error) {
-                reader.style.display = "none";
-                window.mostrarAlerta("El escáner no está disponible. Usa la búsqueda manual.", "error");
-                return;
-            } finally {
-                cameraButton.disabled = false;
-                cameraButton.innerHTML = originalLabel;
-            }
-            html5QrcodeScanner = new Html5QrcodeScanner("reader", { fps: 10, qrbox: {width: 250, height: 250} }, false);
-            html5QrcodeScanner.render((decodedText) => { window.agregarAlCarrito(decodedText); html5QrcodeScanner.clear(); reader.style.display = "none"; try { navigator.vibrate(200); } catch(e) {} }, (err) => {});
         });
 
         window.agregarAlCarrito = function(codigo) {
