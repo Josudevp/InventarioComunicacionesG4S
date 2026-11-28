@@ -19,6 +19,12 @@
 
         <button type="button" id="alert-dismiss" class="alert-dismiss" aria-label="Cerrar aviso">&times;</button>
     </div>
+    <div id="process-loading" class="process-loading" role="status" aria-live="polite" aria-atomic="true" hidden>
+        <div class="process-loading-card">
+            <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+            <span id="process-loading-message">Procesando...</span>
+        </div>
+    </div>
     <div id="confirm-dialog" class="confirm-dialog" hidden>
         <section class="confirm-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" tabindex="-1">
             <span class="confirm-icon" aria-hidden="true"><i class="fa-solid fa-circle-exclamation"></i></span>
@@ -272,6 +278,20 @@
                     <strong>Distribución por cliente</strong>
                     <p class="helper-text">Con los accesorios ya definidos, agrega una fila por cada entrega. Un mismo cliente puede tener varias filas.</p>
                     <div class="distribution-panel visible">
+                        <div class="movement-distribution-shared">
+                            <label>Regional compartida
+                                <select id="movement-shared-regional">
+                                    <option value="Bogota">Bogotá</option><option value="Eje Cafetero">Eje Cafetero</option><option value="Noroccidente">Noroccidente</option><option value="Sabana">Sabana</option><option value="Cordoba">Córdoba</option><option value="Costa">Costa</option><option value="Suroccidente">Suroccidente</option><option value="Santanderes">Santanderes</option>
+                                </select>
+                            </label>
+                            <label>Entregado a
+                                <input type="text" id="movement-shared-recipient" maxlength="150" placeholder="Persona destinataria">
+                            </label>
+                        </div>
+                        <label class="request-distribution-toggle movement-distribution-toggle">
+                            <input type="checkbox" id="movement-multiple-distribution">
+                            <span><strong>Distribución por línea</strong><small>Actívala para asignar regional y destinatario diferentes en cada entrega.</small></span>
+                        </label>
                         <div class="distribution-header"><span>Cliente</span><span>Artículo</span><span>Regional</span><span>Entregado a</span><span>Cantidad</span><span></span></div>
                         <div id="distribution-rows"></div>
                         <button type="button" class="btn-secondary" id="btn-add-distribution"><i class="fa-solid fa-plus"></i> Agregar cliente</button>
@@ -298,8 +318,8 @@
                     </label>
                     <div id="request-communications-flow" class="request-flow-guide" role="status" hidden>
                         <strong><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Solicitud interna de Comunicaciones</strong>
-                        <span>Registra la solicitud, solicita al proveedor y recepciona. La recepción suma las unidades al stock y cierra la solicitud.</span>
-                        <small>Se preparará un correo nuevo para capmovil@gmail.com. No se usará un correo de solicitante ni un hilo anterior.</small>
+                        <span>Registra la solicitud, solicita al proveedor y acumula las recepciones. Solo las unidades recibidas se suman al stock; puedes cerrar explícitamente un saldo que no llegue.</span>
+                        <small>Se preparará un correo nuevo para capmovil@gmail.com.</small>
                     </div>
                     <div class="request-shared-fields">
                         <label id="request-regional-field" for="request-regional">Regional única para toda la solicitud
@@ -322,16 +342,6 @@
                         <input type="checkbox" id="request-multiple-distribution">
                         <span><strong>Distribución por línea</strong><small>Permite asignar cada artículo a una regional y persona diferente dentro de la misma solicitud.</small></span>
                     </label>
-                    <div id="request-email-fields">
-                        <label class="request-email-field" for="requester-email">Correo de quien solicitó (opcional)
-                            <input type="email" id="requester-email" maxlength="200" autocomplete="email" placeholder="nombre@empresa.com">
-                            <small>Se usará para redactar un aviso si no vinculas el hilo original.</small>
-                        </label>
-                        <label class="request-email-field" for="request-thread-url">Enlace al hilo original de Gmail (opcional)
-                            <input type="url" id="request-thread-url" maxlength="500" placeholder="https://mail.google.com/mail/u/0/#inbox/...">
-                            <small>Al marcar la solicitud entregada, podrás abrir este hilo desde su seguimiento.</small>
-                        </label>
-                    </div>
                     <div id="request-draft-rows" class="request-draft-rows"></div>
                     <div class="request-form-actions">
                         <button type="button" class="btn-secondary" id="btn-add-request-line"><i class="fa-solid fa-plus"></i> Agregar línea</button>
@@ -342,10 +352,12 @@
                     <div class="section-heading request-list-heading">
                         <h2>Seguimiento</h2>
                         <div class="request-list-controls">
+                            <button type="button" class="btn-secondary" id="btn-requests-refresh" aria-label="Actualizar solicitudes" title="Actualizar solicitudes"><i class="fa-solid fa-rotate" aria-hidden="true"></i></button>
                             <select id="request-status-filter" aria-label="Filtrar solicitudes por estado">
                                 <option value="">Todos los estados</option>
                                 <option value="Registrada">Registradas</option>
                                 <option value="Revisión de disponibilidad">Revisión de disponibilidad</option>
+                                <option value="Recepción parcial">Recepción parcial</option>
                                 <option value="Parcialmente entregada">Parcialmente entregadas</option>
                                 <option value="Solicitada">Solicitadas al proveedor</option>
                                 <option value="Recibida">Recibidas</option>
@@ -353,12 +365,8 @@
                                 <option value="Cerrada">Cerradas</option>
                                 <option value="Anulada">Anuladas</option>
                             </select>
-                            <button type="button" class="btn-secondary" id="btn-process-email-requests" data-admin-only hidden>
-                                <i class="fa-solid fa-envelope-open-text"></i> Leer correo
-                            </button>
                         </div>
                     </div>
-                    <div id="email-processing-result" class="email-processing-result" aria-live="polite" hidden></div>
                     <div id="requests-list" class="requests-list" aria-live="polite"><p class="empty-state">Cargando solicitudes...</p></div>
                 </div>
             </section>

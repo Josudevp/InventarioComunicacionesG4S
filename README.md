@@ -177,23 +177,11 @@ El backend registra un mismo lote para varios clientes mediante varias filas con
 
 El frontend envía el token en el JSON porque los web apps de Apps Script no exponen siempre los encabezados HTTP al evento `doPost`.
 
-### Procesamiento manual de solicitudes por correo
+### Recepciones parciales de solicitudes
 
-El trabajador de correo corre en Apps Script; no agrega credenciales al frontend ni requiere un servidor Node adicional. No hay un activador periódico: un administrador inicia cada lectura con **Leer correo** desde la pestaña **Solicitudes**. De esta manera, el trabajador no consulta Gmail ni solicita extracciones a Gemini hasta que alguien pulsa el botón. La cuenta configurada para ejecutar el web app debe tener acceso a la bandeja de Gmail. El trabajador busca mensajes no leídos y acepta el cuerpo de texto plano, con una conversión sencilla desde HTML como alternativa.
+La hoja de solicitudes agrega las columnas `Cantidad_Recibida_Proveedor` y `Cantidad_Faltante_Cerrada` al final, sin desplazar los datos existentes. En **Seguimiento**, registra por artículo lo que efectivamente llegó: cada recepción suma al inventario solo esas unidades y la solicitud queda abierta mientras exista saldo. Si el proveedor confirma que no enviará el saldo, se puede cerrar con una justificación, que queda en las observaciones de la solicitud. Las solicitudes para Comunicaciones se cierran al recibir todo lo solicitado.
 
-En **Configuración del proyecto → Propiedades del script**, define:
-
-```text
-GEMINI_API_KEY=clave_de_Google_AI_Studio
-GEMINI_MODEL=gemini-3.8-flash
-INVENTORY_EMAIL_ACCOUNT=sol.comunicaciones.g4s@gmail.com
-```
-
-`GEMINI_MODEL` es opcional. Crea la clave en Google AI Studio y guárdala únicamente como propiedad privada del script; nunca uses una variable `VITE_*`. La disponibilidad y cuota gratuita dependen de las condiciones vigentes de Google. El trabajador exige que la cuenta efectiva que ejecuta Apps Script coincida con `INVENTORY_EMAIL_ACCOUNT` y busca únicamente no leídos de la bandeja de entrada de esa cuenta (`in:inbox is:unread`). El web app debe ejecutarse como esa cuenta; si no coincide, se detiene sin consultar Gmail. El catálogo activo se incluye en el prompt; Gemini debe elegir el SKU exacto. Si no hay coincidencia clara, el correo se envía a revisión en lugar de inventar un producto.
-
-En **Solicitudes**, los administradores usan **Leer correo** para iniciar el proceso. El web app debe estar desplegado para ejecutarse como la cuenta indicada por `INVENTORY_EMAIL_ACCOUNT`, con permisos concedidos para Gmail, hojas de cálculo y solicitudes externas. La página muestra cuántos mensajes sin leer encontró y, si hay errores, el ID del mensaje, el motivo y si quedó etiquetado para revisión o pendiente de reintento. Un resultado de cero revisados significa que no encontró correos no leídos; los errores definitivos de extracción se marcan como leídos, se etiquetan `Inventario/Error de procesamiento` y no se reintentan hasta que alguien los marque de nuevo como no leídos en Gmail. Los errores de acceso a Gemini (401/403) detienen el lote y dejan los correos sin leer y sin etiqueta, para no ocultarlos ni seguir llamando al servicio; verifica el proyecto asociado a `GEMINI_API_KEY`, el acceso al modelo y las restricciones de la clave. Los registros correctos quedan en `Solicitudes` con estado `Registrada`, visible en Seguimiento. Cada mensaje usa un ID determinista para evitar duplicados si la ejecución se interrumpe antes de marcarlo leído. Los errores temporales de Gemini (5xx o fallo de red) se reintentan hasta tres veces en el mismo clic; si persisten, el correo queda sin leer para el próximo intento manual. Si Gemini indica que se agotó la cuota (429), el sistema respeta el tiempo de reintento indicado por Google (o espera 24 horas si no lo informa), no vuelve a llamar durante ese periodo y deja el correo sin leer.
-
-Para detener el activador de cinco minutos instalado anteriormente, elimínalo desde **Activadores** en Apps Script o ejecuta una vez `desactivarProcesamientoAutomaticoCorreos` desde el editor. La función anterior `configurarProcesamientoCorreos` se conserva por compatibilidad y ahora también elimina activadores, sin crear nuevos. Después de actualizar `apps-script/Code.gs`, publica una nueva versión del web app para habilitar el botón manual.
+El lector de Gmail y la extracción de solicitudes con Gemini fueron retirados. Tras publicar una nueva versión de `apps-script/Code.gs`, ejecuta una vez `desactivarProcesamientoAutomaticoCorreos` desde el editor de Apps Script para eliminar activadores de versiones anteriores. Esta función solo borra esos activadores; no consulta ni procesa mensajes.
 
 ## Despliegue
 El despliegue principal es GitHub Pages mediante el workflow que publica `dist/` al hacer push a `main`. Netlify continúa disponible como alternativa y también publica `dist/`.

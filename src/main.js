@@ -3,7 +3,60 @@ import "@fortawesome/fontawesome-free/css/fontawesome.css";
 import "@fortawesome/fontawesome-free/css/solid.css";
 import "choices.js/public/assets/styles/choices.min.css";
 import "./tailwind.css";
-import { apiRequest, invalidateApiCache } from "./services/api.js";
+import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.js";
+
+        let activeApiRequests = 0;
+        let processLoadingTimer = null;
+        let activeApiPayload = null;
+        const apiLoadingMessages = {
+            registrar_movimiento: 'Guardando movimiento...',
+            crear_solicitud: 'Registrando solicitud...',
+            actualizar_estado_solicitud: 'Actualizando solicitud...',
+            registrar_recepcion_parcial_solicitud: 'Registrando recepción...',
+            cerrar_saldo_proveedor_solicitud: 'Cerrando saldo pendiente...',
+            despachar_solicitud_parcial: 'Registrando despacho...',
+            registrar_equipos_lote: 'Registrando celulares...',
+            actualizar_estado_equipo: 'Actualizando estado...',
+            actualizar_estados_equipos: 'Actualizando estados...',
+            obtener_capmovil: 'Cargando seguimiento de CAPMOVIL...',
+            obtener_dashboard: 'Actualizando indicadores...',
+            obtener_solicitudes: 'Cargando solicitudes...',
+            obtener_catalogo: 'Cargando inventario...',
+            obtener_equipos: 'Cargando celulares...',
+            obtener_historial_equipos: 'Cargando historial...'
+        };
+        function apiRequest(payload, options) {
+            activeApiRequests++;
+            const overlay = document.getElementById('process-loading');
+            const message = document.getElementById('process-loading-message');
+            if (overlay && message) {
+                message.textContent = apiLoadingMessages[payload.action] || 'Procesando solicitud...';
+                clearTimeout(processLoadingTimer);
+                processLoadingTimer = setTimeout(() => {
+                    if (!activeApiRequests) return;
+                    overlay.hidden = false;
+                    document.body.setAttribute('aria-busy', 'true');
+                }, 180);
+            }
+            return Promise.resolve()
+                .then(() => {
+                    const previousPayload = activeApiPayload;
+                    activeApiPayload = payload;
+                    try {
+                        return apiRequestRaw(payload, options);
+                    } finally {
+                        activeApiPayload = previousPayload;
+                    }
+                })
+                .finally(() => {
+                    activeApiRequests = Math.max(0, activeApiRequests - 1);
+                    if (!activeApiRequests) {
+                        clearTimeout(processLoadingTimer);
+                        if (overlay) overlay.hidden = true;
+                        document.body.removeAttribute('aria-busy');
+                    }
+                });
+        }
 
         const LOGO_URL = "assets/LOGO.png";
         const THEME_STORAGE_KEY = 'g4sTheme';
@@ -115,8 +168,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         let catalogLoadedAt = 0;
         let dashboardRequest = null;
         let dashboardLoadedAt = 0;
-        const CLIENT_CACHE_MS = 30000;
         const loadedSections = new Map();
+        let historyCache = null;
+        let equipmentHistoryCache = null;
         let historyMovementRows = [];
         let historyPage = 1;
         let equipmentHistoryRows = [];
@@ -504,7 +558,6 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             document.getElementById('request-regional').value = 'Bogota';
             document.getElementById('request-recipient-field').hidden = false;
             document.getElementById('request-regional-field').hidden = false;
-            document.getElementById('request-email-fields').hidden = false;
             document.getElementById('request-communications-flow').hidden = true;
             document.getElementById('request-form-guidance').textContent =
                 'Todas las líneas comparten una regional y una persona destinataria.';
@@ -720,7 +773,12 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             }
         }
 
-        window.cargarRadios = async function() {
+        window.cargarRadios = async function(force = false) {
+            if (force) {
+                loadedSections.delete('radios');
+                invalidateApiCache();
+            }
+            if (loadedSections.has('radios')) return;
             const feedback = document.getElementById('radio-feedback');
             feedback.hidden = true;
             try {
@@ -732,6 +790,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 radioAccessoryRows = result.accesorios || [];
                 radioAccessoryMovementRows = result.movimientosAccesorios || [];
                 radioHistoryRows = result.historialEstados || [];
+                loadedSections.set('radios', Date.now());
                 document.getElementById('radio-count-warehouse').textContent = result.resumen?.bodega ?? 0;
                 renderRadioInventory();
                 renderRadioAccessories();
@@ -754,7 +813,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 : selectedRadioSerials.delete(radio.serial));
             renderRadioInventory();
         });
-        document.getElementById('btn-radio-refresh').addEventListener('click', () => window.cargarRadios());
+        document.getElementById('btn-radio-refresh').addEventListener('click', () => window.cargarRadios(true));
         document.getElementById('radio-create-form').addEventListener('submit', async event => {
             event.preventDefault();
             const form = event.currentTarget;
@@ -845,9 +904,80 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         });
 
         window.invalidateLoadingCaches = function() {
-            catalogLoadedAt = 0;
-            dashboardLoadedAt = 0;
-            loadedSections.clear();
+            const action = activeApiPayload?.action;
+            let actionHandled = true;
+            const clearSections = (...prefixes) => {
+                for (const key of loadedSections.keys()) {
+                    if (prefixes.some(prefix => key === prefix || key.startsWith(`${prefix}:`))) {
+                        loadedSections.delete(key);
+                    }
+                }
+            };
+            const invalidateCatalog = () => { catalogLoadedAt = 0; };
+            const invalidateDashboard = () => { dashboardLoadedAt = 0; };
+            const invalidateRequests = () => clearSections('solicitudes');
+            const invalidateEquipment = () => {
+                clearSections('equipos', 'capmovil');
+                equipmentHistoryCache = null;
+            };
+            switch (action) {
+                case 'registrar_movimiento':
+                case 'anular_movimiento':
+                    invalidateCatalog();
+                    invalidateDashboard();
+                    historyCache = null;
+                    break;
+                case 'crear_accesorio':
+                case 'actualizar_accesorio':
+                case 'reparar_formulas_inventario':
+                    invalidateCatalog();
+                    invalidateDashboard();
+                    break;
+                case 'subir_fotografia':
+                    invalidateCatalog();
+                    break;
+                case 'crear_solicitud':
+                case 'actualizar_estado_solicitud':
+                case 'registrar_recepcion_parcial_solicitud':
+                case 'cerrar_saldo_proveedor_solicitud':
+                case 'despachar_solicitud_parcial':
+                    invalidateRequests();
+                    invalidateDashboard();
+                    if (action === 'registrar_recepcion_parcial_solicitud' ||
+                        action === 'despachar_solicitud_parcial' ||
+                        ['Recibida', 'Entregada', 'Cerrada'].includes(activeApiPayload?.estado)) {
+                        invalidateCatalog();
+                        historyCache = null;
+                    }
+                    break;
+                case 'revisar_disponibilidad_solicitud':
+                case 'auditar_inventario':
+                case 'obtener_historial_equipos':
+                    break;
+                case 'registrar_radio':
+                case 'despachar_radios':
+                case 'registrar_entrada_accesorio_radio':
+                    clearSections('radios');
+                    break;
+                case 'registrar_equipos_lote':
+                case 'actualizar_estados_equipos':
+                case 'actualizar_estado_equipo':
+                case 'registrar_lote_salida_cap':
+                case 'registrar_lote_salida_reparacion':
+                case 'eliminar_equipo':
+                case 'limpiar_ciclos_cap_sin_imei':
+                    invalidateEquipment();
+                    break;
+                default:
+                    actionHandled = false;
+            }
+            if (!actionHandled) {
+                catalogLoadedAt = 0;
+                dashboardLoadedAt = 0;
+                loadedSections.clear();
+                historyCache = null;
+                equipmentHistoryCache = null;
+            }
             invalidateApiCache();
         };
 
@@ -857,7 +987,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 catalogLoadedAt = 0;
                 invalidateApiCache();
             }
-            if (catalogLoadedAt && Date.now() - catalogLoadedAt < CLIENT_CACHE_MS) return Promise.resolve();
+            if (catalogLoadedAt) return Promise.resolve();
             if (!sessionStorage.getItem("g4sSessionToken")) {
                 window.mostrarAlerta("La sesión anterior caducó. Inicia sesión nuevamente.", "error");
                 window.cerrarSesion();
@@ -1179,14 +1309,21 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const container = document.getElementById('distribution-rows');
             distributionChoiceInstances.forEach(instance => instance.destroy());
             distributionChoiceInstances = [];
+            const multipleDistribution = document.getElementById('movement-multiple-distribution').checked;
+            const sharedFields = document.querySelector('.movement-distribution-shared');
+            sharedFields.hidden = multipleDistribution;
+            const header = document.querySelector('#salida-fields .distribution-header');
+            header.classList.toggle('is-shared', !multipleDistribution);
+            header.innerHTML = multipleDistribution
+                ? '<span>Cliente</span><span>Artículo</span><span>Regional</span><span>Entregado a</span><span>Cantidad</span><span></span>'
+                : '<span>Cliente</span><span>Artículo</span><span>Cantidad</span><span></span>';
             const options = carrito.map(item => `<option value="${window.escapeHtml(item.idArticulo)}">${window.escapeHtml(window.nombreArticulo(item.idArticulo))}</option>`).join('');
-            container.innerHTML = distributionRows.map((row, index) => `<div class="distribution-row">
+            container.innerHTML = distributionRows.map((row, index) => `<div class="distribution-row${multipleDistribution ? '' : ' is-shared'}">
                 <input type="text" value="${window.escapeHtml(row.cliente)}" placeholder="Cliente" onchange="window.actualizarDistribucion(${index}, 'cliente', this.value)">
                 <select class="distribution-product-label" onchange="window.actualizarDistribucion(${index}, 'idArticulo', this.value)">${options}</select>
-                <select class="distribution-regional" onchange="window.actualizarDistribucion(${index}, 'regional', this.value)">
+                ${multipleDistribution ? `<select class="distribution-regional" onchange="window.actualizarDistribucion(${index}, 'regional', this.value)">
                     <option value="Bogota">Bogotá</option><option value="Eje Cafetero">Eje Cafetero</option><option value="Noroccidente">Noroccidente</option><option value="Sabana">Sabana</option><option value="Cordoba">Córdoba</option><option value="Costa">Costa</option><option value="Suroccidente">Suroccidente</option><option value="Santanderes">Santanderes</option>
-                </select>
-                <div><input type="text" value="${window.escapeHtml(row.usuario)}" placeholder="Usuario" onchange="window.actualizarDistribucion(${index}, 'usuario', this.value)"></div>
+                </select><div><input type="text" value="${window.escapeHtml(row.usuario)}" placeholder="Persona destinataria" onchange="window.actualizarDistribucion(${index}, 'usuario', this.value)"></div>` : ''}
                 <input type="number" min="${window.maxDistribucion(index) > 0 ? 1 : 0}" max="${window.maxDistribucion(index)}" value="${Math.min(row.cantidad || 1, window.maxDistribucion(index))}" aria-label="Cantidad" ${window.maxDistribucion(index) === 0 ? 'disabled' : ''} onchange="window.actualizarDistribucion(${index}, 'cantidad', this.value)">
                 <button type="button" class="btn-danger" aria-label="Eliminar cliente" onclick="window.eliminarDistribucion(${index})"><i class="fa-solid fa-trash"></i></button>
             </div>`).join('');
@@ -1256,6 +1393,18 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             distributionConfirmed = false;
             window.renderizarDistribucion();
         });
+        document.getElementById('movement-multiple-distribution').addEventListener('change', () => {
+            distributionConfirmed = false;
+            document.getElementById('distribution-review').style.display = 'none';
+            window.renderizarDistribucion();
+        });
+        ['movement-shared-regional', 'movement-shared-recipient'].forEach(id => {
+            document.getElementById(id).addEventListener(id.endsWith('recipient') ? 'input' : 'change', () => {
+                distributionConfirmed = false;
+                document.getElementById('distribution-review').style.display = 'none';
+                window.renderizarCarrito();
+            });
+        });
         document.getElementById('btn-add-search').addEventListener('click', () => {
             const selected = document.getElementById('smart-search').value;
             if (!selected) {
@@ -1273,7 +1422,14 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         });
         document.getElementById('btn-save-distribution').addEventListener('click', () => {
             const totals = {};
-            const validRows = distributionRows.filter(row => row.cliente.trim() && row.idArticulo && row.usuario.trim() && row.regional && Number.isInteger(Number(row.cantidad)) && Number(row.cantidad) > 0);
+            const multipleDistribution = document.getElementById('movement-multiple-distribution').checked;
+            const sharedRegional = document.getElementById('movement-shared-regional').value;
+            const sharedRecipient = document.getElementById('movement-shared-recipient').value.trim();
+            const validRows = distributionRows.filter(row =>
+                row.cliente.trim() && row.idArticulo &&
+                (multipleDistribution ? row.usuario.trim() && row.regional : sharedRecipient && sharedRegional) &&
+                Number.isInteger(Number(row.cantidad)) && Number(row.cantidad) > 0
+            );
             validRows.forEach(row => { totals[row.idArticulo] = (totals[row.idArticulo] || 0) + Number(row.cantidad); });
             const matches = carrito.length > 0 && carrito.every(item => totals[item.idArticulo] === Number(item.cantidad)) && validRows.length === distributionRows.length;
             if (!matches) {
@@ -1282,7 +1438,11 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             }
             distributionConfirmed = true;
             const review = document.getElementById('distribution-review');
-            review.innerHTML = '<strong>Distribución lista para registrar</strong>' + validRows.map(row => `<p class="helper-text">${window.escapeHtml(row.cliente)} · ${window.escapeHtml(window.nombreArticulo(row.idArticulo))} · ${row.cantidad} · ${window.escapeHtml(row.regional)} · ${window.escapeHtml(row.usuario)}</p>`).join('');
+            review.innerHTML = '<strong>Distribución lista para registrar</strong>' + validRows.map(row => {
+                const regional = multipleDistribution ? row.regional : sharedRegional;
+                const recipient = multipleDistribution ? row.usuario : sharedRecipient;
+                return `<p class="helper-text">${window.escapeHtml(row.cliente)} · ${window.escapeHtml(window.nombreArticulo(row.idArticulo))} · ${row.cantidad} · ${window.escapeHtml(regional)} · ${window.escapeHtml(recipient)}</p>`;
+            }).join('');
             review.style.display = 'block';
             document.getElementById('items-card').style.display = 'block';
             window.renderizarCarrito();
@@ -1397,7 +1557,16 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     window.mostrarAlerta("Guarda la distribución y revisa el resumen antes de registrar", "error");
                     return;
                 }
-                distribution = distributionRows.map(row => ({ cliente: row.cliente.trim(), idArticulo: row.idArticulo, regional: row.regional, usuario: row.usuario.trim(), cantidad: Number(row.cantidad) }));
+                const multipleDistribution = document.getElementById('movement-multiple-distribution').checked;
+                const sharedRegional = document.getElementById('movement-shared-regional').value;
+                const sharedRecipient = document.getElementById('movement-shared-recipient').value.trim();
+                distribution = distributionRows.map(row => ({
+                    cliente: row.cliente.trim(),
+                    idArticulo: row.idArticulo,
+                    regional: multipleDistribution ? row.regional : sharedRegional,
+                    usuario: multipleDistribution ? row.usuario.trim() : sharedRecipient,
+                    cantidad: Number(row.cantidad)
+                }));
             }
             let btn = document.getElementById('btn-submit');
             if (btn.disabled) return;
@@ -1508,7 +1677,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     if (!line.entregadoA) line.entregadoA = defaultRecipient;
                 });
             }
-            container.innerHTML = requestDraft.map((line, index) => `<div class="request-draft-row">
+            container.innerHTML = requestDraft.map((line, index) => `<div class="request-draft-row${multipleDistribution ? ' is-multiple' : ''}${requestType === 'Comunicaciones' ? ' is-communications' : ''}">
                 <div class="request-field"><label for="request-article-${index}">Artículo</label><select id="request-article-${index}" aria-label="Artículo de la línea ${index + 1}" onchange="window.actualizarLineaSolicitud(${index}, 'idArticulo', this.value)"><option value="">Selecciona artículo</option>${itemOptions}</select></div>
                 ${requestType === 'Cliente' ? `<label>Cliente<input type="text" value="${window.escapeHtml(line.cliente)}" placeholder="Cliente" maxlength="150" onchange="window.actualizarLineaSolicitud(${index}, 'cliente', this.value)"></label>` : '<span class="request-communications-label"><span class="request-communications-icon"><i class="fa-solid fa-tower-broadcast" aria-hidden="true"></i></span><strong>Comunicaciones</strong><small>Solicitud interna</small></span>'}
                 ${multipleDistribution ? `<label>Regional<select onchange="window.actualizarLineaSolicitud(${index}, 'regional', this.value)">
@@ -1555,8 +1724,6 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         };
 
         window.guardarSolicitud = function() {
-            const correoSolicitante = document.getElementById('requester-email').value.trim();
-            const gmailThreadUrl = document.getElementById('request-thread-url').value.trim();
             const tipoSolicitud = document.getElementById('request-type').value;
             const distribucionMultiple = tipoSolicitud === 'Cliente' &&
                 document.getElementById('request-multiple-distribution').checked;
@@ -1583,25 +1750,18 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     : 'Completa artículo, regional, destinatario común, cantidad y cliente en cada línea', 'error');
                 return;
             }
-            if (correoSolicitante && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correoSolicitante)) {
-                window.mostrarAlerta('Ingresa un correo válido para preparar el aviso de entrega', 'error');
-                return;
-            }
             const button = document.getElementById('btn-save-request');
             button.disabled = true;
-            apiRequest({ action: 'crear_solicitud', tipoSolicitud, regional, entregadoA, distribucionMultiple, correoSolicitante, gmailThreadUrl, items })
+            apiRequest({ action: 'crear_solicitud', tipoSolicitud, regional, entregadoA, distribucionMultiple, items })
                 .then(response => response.json()).then(result => {
                     if (result.status !== 'success') throw new Error(result.message || 'No se pudo registrar la solicitud');
                     window.mostrarAlerta(`Solicitud ${result.idSolicitud.slice(0, 8)} registrada`, 'success');
                     requestDraft = [];
-                    document.getElementById('requester-email').value = '';
-                    document.getElementById('request-thread-url').value = '';
                     document.getElementById('request-recipient').value = '';
                     document.getElementById('request-multiple-distribution').checked = false;
                     document.getElementById('request-type').value = 'Cliente';
                     document.getElementById('request-recipient-field').hidden = false;
                     document.getElementById('request-regional-field').hidden = false;
-                    document.getElementById('request-email-fields').hidden = false;
                     document.getElementById('request-communications-flow').hidden = true;
                     document.getElementById('request-form-guidance').textContent =
                         'Todas las líneas comparten una regional y una persona destinataria.';
@@ -1618,17 +1778,11 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             document.getElementById('request-recipient-field').hidden = !isClientRequest;
             document.getElementById('request-regional-field').hidden = !isClientRequest;
             document.getElementById('request-distribution-toggle').hidden = !isClientRequest;
-            const emailFields = document.getElementById('request-email-fields');
             const communicationsFlow = document.getElementById('request-communications-flow');
-            emailFields.hidden = !isClientRequest;
             communicationsFlow.hidden = isClientRequest;
             document.getElementById('request-form-guidance').textContent = isClientRequest
                 ? 'Todas las líneas comparten una regional y una persona destinataria.'
                 : 'La solicitud se tramita con proveedor y se cierra al recepcionar el stock.';
-            if (!isClientRequest) {
-                document.getElementById('requester-email').value = '';
-                document.getElementById('request-thread-url').value = '';
-            }
             window.renderizarSolicitudBorrador();
         });
         document.getElementById('request-multiple-distribution').addEventListener('change', event => {
@@ -1641,15 +1795,23 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             window.renderizarSolicitudBorrador();
         });
 
-        window.cargarSolicitudes = function() {
+        window.cargarSolicitudes = function(force = false) {
+            const estado = document.getElementById('request-status-filter').value;
+            const cacheKey = `solicitudes:${estado}`;
+            if (force) {
+                loadedSections.delete(cacheKey);
+                invalidateApiCache();
+            }
+            if (loadedSections.has(cacheKey)) return Promise.resolve();
             const list = document.getElementById('requests-list');
             list.innerHTML = '<p class="empty-state">Cargando solicitudes...</p>';
-            apiRequest({ action: 'obtener_solicitudes', estado: document.getElementById('request-status-filter').value })
+            return apiRequest({ action: 'obtener_solicitudes', estado })
                 .then(response => response.json()).then(result => {
                     if (result.status !== 'success') throw new Error(result.message || 'No se pudieron cargar las solicitudes');
                     requestsForRendering = Array.isArray(result.data) ? result.data : [];
                     requestAvailabilityById = Object.create(null);
                     window.renderizarSolicitudes(requestsForRendering);
+                    loadedSections.set(cacheKey, Date.now());
                 }).catch(error => { list.innerHTML = `<p class="empty-state">${window.escapeHtml(error.message)}</p>`; });
         };
 
@@ -1678,29 +1840,17 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 const total = request.items.reduce((sum, item) => sum + Number(item.cantidad || 0), 0);
                 const deliveredTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadEntregada || 0), 0);
                 const pendingTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadPendiente ?? item.cantidad ?? 0), 0);
+                const supplierReceivedTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadRecibidaProveedor || 0), 0);
+                const supplierPendingTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadPendienteProveedor || 0), 0);
+                const supplierClosedTotal = request.items.reduce((sum, item) => sum + Number(item.cantidadFaltanteCerrada || 0), 0);
                 const availability = requestAvailabilityById[request.idSolicitud];
                 const isClientRequest = request.tipoSolicitud !== 'Comunicaciones';
-                const canDispatch = isClientRequest && ['Revisión de disponibilidad', 'Parcialmente entregada', 'Recibida'].includes(request.estado);
+                const canDispatch = isClientRequest && ['Revisión de disponibilidad', 'Recepción parcial', 'Parcialmente entregada', 'Recibida'].includes(request.estado);
+                const canReceiveSupplier = ['Solicitada', 'Recepción parcial', 'Parcialmente entregada'].includes(request.estado) &&
+                    supplierPendingTotal > 0;
                 const accessoryTotals = Array.isArray(request.resumenAccesorios) ? request.resumenAccesorios : [];
                 const clients = [...new Set(request.items.map(item => String(item.cliente || '').trim()).filter(Boolean))];
                 const regions = [...new Set(request.items.map(item => String(item.regional || '').trim()).filter(Boolean))];
-                const deliverySubject = `Confirmación de entrega SOL-${shortId}`;
-                const deliveryBody = [
-                    'Buen día,',
-                    '',
-                    'Cordial saludo.',
-                    '',
-                    'Se confirma el despacho de los siguientes accesorios:',
-                    '',
-                    ...request.items.map(item => `- ${item.descripcion || item.idArticulo}: ${Number(item.cantidad)} unidades`),
-                    '',
-                    'Quedo atento a sus comentarios,',
-                    '',
-                    'Muchas gracias.'
-                ].join('\n');
-                const deliveryMailto = request.correoSolicitante
-                    ? `mailto:${encodeURIComponent(request.correoSolicitante)}?subject=${encodeURIComponent(deliverySubject)}&body=${encodeURIComponent(deliveryBody)}`
-                    : '';
                 const communicationSubject = `Solicitud de accesorios para Comunicaciones SOL-${shortId}`;
                 const communicationBody = [
                     'Buen día,',
@@ -1728,6 +1878,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 const accessorySummary = accessoryTotals.length
                     ? `<section class="request-accessory-summary" aria-label="Totales por accesorio"><strong>Totales por accesorio</strong><div>${accessoryTotals.map(item => `<span><b>${window.escapeHtml(item.nombre)}</b><small>${Number(item.cantidad).toLocaleString('es-CO')} u.</small></span>`).join('')}</div></section>`
                     : '';
+                const requestNotes = request.observaciones
+                    ? `<p class="request-closure-note"><strong>Observaciones:</strong> ${window.escapeHtml(request.observaciones)}</p>`
+                    : '';
                 const lines = request.items.map((item, index) => {
                     const cost = Number(item.costoUnitario) || 0;
                     const itemCost = cost > 0 ? `<small>Costo base: ${new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(cost)}</small>` : '';
@@ -1740,10 +1893,13 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                     const progress = isClientRequest
                         ? `<small>Solicitado: ${Number(item.cantidad)} · Entregado: ${delivered} · Pendiente: ${pending}</small>`
                         : '';
-                    const supplierProgress = isClientRequest && Number(item.cantidadSolicitadaProveedor) > 0
-                        ? `<small>Solicitado al proveedor: ${Number(item.cantidadSolicitadaProveedor)}</small>`
+                    const supplierProgress = Number(item.cantidadSolicitadaProveedor) > 0
+                        ? `<small>Proveedor: ${Number(item.cantidadRecibidaProveedor) || 0}/${Number(item.cantidadSolicitadaProveedor)} recibidas · ${Number(item.cantidadPendienteProveedor) || 0} pendientes${Number(item.cantidadFaltanteCerrada) ? ` · ${Number(item.cantidadFaltanteCerrada)} cerradas sin recibir` : ''}</small>`
                         : '';
-                    return `<div class="request-item-line"><span><strong>${window.escapeHtml(item.descripcion || item.idArticulo)}</strong><small>${window.escapeHtml(item.idArticulo)} · ${window.escapeHtml(item.cliente)} · ${window.escapeHtml(item.regional)} · ${window.escapeHtml(item.entregadoA)}</small>${progress}${supplierProgress}${itemCost}</span><b>${Number(item.cantidad)} u.</b>${dispatchLine}</div>`;
+                    const supplierReceiptLine = canReceiveSupplier && Number(item.cantidadPendienteProveedor) > 0
+                        ? `<label class="request-dispatch-quantity">Recibir (máx. ${Number(item.cantidadPendienteProveedor)})<input type="number" min="0" max="${Number(item.cantidadPendienteProveedor)}" step="1" value="${Number(item.cantidadPendienteProveedor)}" data-receipt-for="${safeId}" data-receipt-index="${index}" aria-label="Unidades recibidas de ${window.escapeHtml(item.descripcion || item.idArticulo)}"></label>`
+                        : '';
+                    return `<div class="request-item-line"><span><strong>${window.escapeHtml(item.descripcion || item.idArticulo)}</strong><small>${window.escapeHtml(item.idArticulo)} · ${window.escapeHtml(item.cliente)} · ${window.escapeHtml(item.regional)} · ${window.escapeHtml(item.entregadoA)}</small>${progress}${supplierProgress}${itemCost}</span><b>${Number(item.cantidad)} u.</b>${dispatchLine}${supplierReceiptLine}</div>`;
                 }).join('');
                 let action = '';
                 if (request.estado === 'Registrada') {
@@ -1755,21 +1911,13 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 } else if (request.estado === 'Parcialmente entregada') {
                     action = '';
                 } else if (request.estado === 'Solicitada') {
-                    action = request.tipoSolicitud === 'Comunicaciones'
-                        ? `<button type="button" class="btn-primary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Cerrada', this)">Recepcionar</button>`
-                        : `<button type="button" class="btn-primary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Recibida', this)">Registrar recepción</button>`;
+                    action = '';
                 } else if (request.estado === 'Recibida') {
                     action = '';
                 } else if (request.estado === 'Anulada') {
                     action = '<span class="request-cancelled"><i class="fa-solid fa-ban"></i> Solicitud anulada</span>';
                 } else if (request.estado === 'Entregada') {
-                    const composeButton = request.gmailThreadUrl
-                        ? `<a class="request-gmail-link" href="${window.escapeHtml(request.gmailThreadUrl)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-envelope-open-text" aria-hidden="true"></i><span>Abrir hilo de Gmail</span></a>`
-                        : deliveryMailto
-                        ? `<a class="btn-secondary request-transition" href="${window.escapeHtml(deliveryMailto)}"><i class="fa-solid fa-envelope"></i> Redactar aviso de entrega</a>`
-                        : '<span class="request-no-email">Sin correo o hilo vinculado</span>';
-                    const copyResponseButton = `<button type="button" class="btn-secondary request-transition" data-delivery-response="${window.escapeHtml(deliveryBody)}" onclick="window.copiarRespuestaEntrega(this)"><i class="fa-solid fa-copy" aria-hidden="true"></i> Copiar respuesta</button>`;
-                    action = `<span class="request-complete"><i class="fa-solid fa-circle-check"></i> Entregada</span>${composeButton}${copyResponseButton}`;
+                    action = `<span class="request-complete"><i class="fa-solid fa-circle-check"></i> Entregada</span>`;
                 } else if (request.estado === 'Cerrada') {
                     action = '<span class="request-complete"><i class="fa-solid fa-circle-check"></i> Recepción registrada · solicitud cerrada</span>';
                 } else {
@@ -1783,8 +1931,9 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                         action += `<label class="request-provider-field">Proveedor (faltantes)<select data-provider-for="${safeId}" onchange="window.alternarProveedorSolicitud('${safeId}', this.value)"><option value="CAPMOVIL" selected>CAPMOVIL</option><option value="Otro">Otro…</option></select><input type="text" data-provider-other-for="${safeId}" placeholder="Nombre del proveedor" maxlength="150" hidden></label><button type="button" class="btn-secondary request-transition" onclick="window.actualizarEstadoSolicitud('${safeId}', 'Solicitada', this)">Solicitar unidades pendientes</button>`;
                     }
                 }
-                if (request.tipoSolicitud !== 'Comunicaciones' && !request.gmailThreadUrl && request.estado !== 'Anulada') {
-                    action += `<span class="request-thread-link-control"><label class="request-thread-link-field">Vincular hilo de Gmail (opcional)<input type="url" data-thread-url-for="${safeId}" placeholder="Pega aquí la URL de Gmail" maxlength="500"></label><button type="button" class="btn-secondary request-transition" onclick="window.vincularHiloSolicitud('${safeId}', this)">Vincular</button></span>`;
+                if (canReceiveSupplier) {
+                    action += `<button type="button" class="btn-primary request-transition" onclick="window.registrarRecepcionParcialSolicitud('${safeId}', this)">Registrar recepción</button>`;
+                    action += `<button type="button" class="btn-secondary request-transition" onclick="window.cerrarSaldoProveedorSolicitud('${safeId}', this)">Cerrar saldo no recibido</button>`;
                 }
                 if (request.estado !== 'Anulada' && canReconcileInventory &&
                     ['Registrada', 'Revisión de disponibilidad', 'Solicitada'].includes(request.estado)) {
@@ -1806,45 +1955,14 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                         </span>
                     </button>
                     <div class="request-card-details" id="${detailsId}" hidden>
-                        <div class="request-card-summary"><span>${request.items.length} líneas</span><strong>${total} solicitadas</strong>${isClientRequest ? `<span>${deliveredTotal} entregadas · ${pendingTotal} pendientes</span>` : ''}${request.proveedor ? `<span>Proveedor: ${window.escapeHtml(request.proveedor)}</span>` : ''}${request.correoSolicitante ? `<span>Correo: ${window.escapeHtml(request.correoSolicitante)}</span>` : ''}</div>
+                        <div class="request-card-summary"><span>${request.items.length} líneas</span><strong>${total} solicitadas</strong>${isClientRequest ? `<span>${deliveredTotal} entregadas · ${pendingTotal} pendientes</span>` : ''}${supplierReceivedTotal + supplierPendingTotal + supplierClosedTotal ? `<span>Proveedor: ${supplierReceivedTotal} recibidas · ${supplierPendingTotal} por recibir${supplierClosedTotal ? ` · ${supplierClosedTotal} cerradas sin recibir` : ''}</span>` : ''}${request.proveedor ? `<span>Proveedor: ${window.escapeHtml(request.proveedor)}</span>` : ''}</div>
+                        ${requestNotes}
                         ${accessorySummary}
                         <div class="request-item-list">${lines}</div>
                         <footer class="request-card-actions">${action}</footer>
                     </div>
                 </article>`;
             }).join('');
-        };
-
-        window.vincularHiloSolicitud = async function(idSolicitud, button) {
-            const field = document.querySelector(`[data-thread-url-for="${idSolicitud}"]`);
-            const gmailThreadUrl = field ? field.value.trim() : '';
-            if (!gmailThreadUrl) {
-                window.mostrarAlerta('Pega el enlace del hilo de Gmail', 'error');
-                return;
-            }
-            button.disabled = true;
-            try {
-                const response = await apiRequest({ action: 'vincular_hilo_solicitud', idSolicitud, gmailThreadUrl });
-                const result = await response.json();
-                if (result.status !== 'success') throw new Error(result.message || 'No se pudo vincular el hilo');
-                window.mostrarAlerta('Hilo de Gmail vinculado a la solicitud', 'success');
-                window.cargarSolicitudes();
-            } catch (error) {
-                window.mostrarAlerta(error.message, 'error');
-            } finally {
-                button.disabled = false;
-            }
-        };
-
-        window.copiarRespuestaEntrega = async function(button) {
-            const responseText = button.dataset.deliveryResponse || '';
-            if (!responseText) return;
-            try {
-                await navigator.clipboard.writeText(responseText);
-                window.mostrarAlerta('Respuesta copiada. Abre el hilo y pégala en “Responder a todos”.', 'success');
-            } catch (error) {
-                window.prompt('Copia este texto y pégalo en la respuesta del hilo:', responseText);
-            }
         };
 
         window.alternarProveedorSolicitud = function(idSolicitud, provider) {
@@ -1906,6 +2024,76 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 window.cargarSolicitudes();
                 window.cargarDashboard();
                 if (estado === 'Recibida' || estado === 'Entregada' || estado === 'Cerrada') window.cargarCatalogo();
+            } catch (error) {
+                window.mostrarAlerta(error.message, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        };
+
+        window.registrarRecepcionParcialSolicitud = async function(idSolicitud, button) {
+            const request = requestsForRendering.find(item => item.idSolicitud === idSolicitud);
+            if (!request) {
+                window.mostrarAlerta('No se encontró la solicitud en pantalla. Actualiza el seguimiento e inténtalo de nuevo.', 'error');
+                return;
+            }
+            const inputs = [...document.querySelectorAll(`[data-receipt-for="${idSolicitud}"]`)];
+            const items = inputs.map(input => ({
+                indice: Number(input.dataset.receiptIndex),
+                cantidad: Number(input.value)
+            }));
+            if (!items.some(item => Number.isInteger(item.cantidad) && item.cantidad > 0)) {
+                window.mostrarAlerta('Indica al menos una unidad recibida', 'error');
+                return;
+            }
+            const receivedSummary = items.filter(item => item.cantidad > 0).map(item => {
+                const accessory = request.items[item.indice];
+                return `${accessory?.descripcion || accessory?.idArticulo || 'Artículo'}: ${item.cantidad} u.`;
+            });
+            if (!(await window.confirmarAccion(
+                `Solo se sumarán al inventario las unidades recibidas:\n${receivedSummary.join('\n')}`,
+                { titulo: 'Confirmar recepción parcial', confirmLabel: 'Registrar recepción' }
+            ))) return;
+            button.disabled = true;
+            try {
+                const response = await apiRequest({
+                    action: 'registrar_recepcion_parcial_solicitud',
+                    idSolicitud,
+                    items,
+                    cantidadesRecibidasEsperadas: request.items.map(item => Number(item.cantidadRecibidaProveedor) || 0)
+                });
+                const result = await response.json();
+                if (result.status !== 'success') throw new Error(result.message || 'No se pudo registrar la recepción');
+                window.mostrarAlerta(`${Number(result.unidadesRecibidas) || 0} unidades recibidas. Estado: ${result.estado}.`, 'success');
+                window.cargarSolicitudes();
+                window.cargarCatalogo();
+                window.cargarDashboard();
+            } catch (error) {
+                window.mostrarAlerta(error.message, 'error');
+                window.cargarSolicitudes();
+            } finally {
+                button.disabled = false;
+            }
+        };
+
+        window.cerrarSaldoProveedorSolicitud = async function(idSolicitud, button) {
+            const justification = await window.confirmarAccion(
+                'El saldo pendiente de proveedor se marcará como no recibido y ya no podrá recepcionarse.',
+                { titulo: 'Cerrar saldo no recibido', confirmLabel: 'Cerrar saldo', danger: true, requireReason: true }
+            );
+            if (!justification) return;
+            button.disabled = true;
+            try {
+                const response = await apiRequest({
+                    action: 'cerrar_saldo_proveedor_solicitud',
+                    idSolicitud,
+                    justificacion: justification
+                });
+                const result = await response.json();
+                if (result.status !== 'success') throw new Error(result.message || 'No se pudo cerrar el saldo');
+                window.mostrarAlerta('El saldo no recibido quedó cerrado con su justificación.', 'success');
+                window.cargarSolicitudes();
+                window.cargarDashboard();
             } catch (error) {
                 window.mostrarAlerta(error.message, 'error');
             } finally {
@@ -2001,6 +2189,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const label = {
                 Registrada: 'Registradas',
                 'Revisión de disponibilidad': 'En revisión de disponibilidad',
+                'Recepción parcial': 'En recepción parcial',
                 Solicitada: 'Solicitadas',
                 Recibida: 'Recibidas',
                 Entregada: 'Entregadas',
@@ -2153,7 +2342,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         window.cargarDashboard = function(force = false) {
             if (dashboardRequest) return dashboardRequest;
             if (force) invalidateApiCache();
-            if (!force && dashboardLoadedAt && Date.now() - dashboardLoadedAt < CLIENT_CACHE_MS) return Promise.resolve();
+            if (!force && dashboardLoadedAt) return Promise.resolve();
             const feedback = document.getElementById('dashboard-feedback');
             feedback.hidden = true;
             feedback.textContent = '';
@@ -2342,10 +2531,14 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             document.getElementById('cap-cycle-pagination-next').disabled = capCyclePage === totalPages;
         };
 
-        window.cargarCapMovil = function() {
+        window.cargarCapMovil = function(force = false) {
             const pendingBody = document.getElementById('cap-pending-body');
             if (!pendingBody) return;
-            if (loadedSections.has('capmovil') && Date.now() - loadedSections.get('capmovil') < CLIENT_CACHE_MS) return;
+            if (force) {
+                loadedSections.delete('capmovil');
+                invalidateApiCache();
+            }
+            if (loadedSections.has('capmovil')) return;
             pendingBody.innerHTML = '<tr><td colspan="5">Cargando...</td></tr>';
             apiRequest({ action: 'obtener_capmovil' })
                 .then(response => response.json())
@@ -2649,52 +2842,12 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 .finally(() => { button.disabled = false; });
         };
 
-        window.procesarCorreosInventario = function() {
-            const button = document.getElementById('btn-process-email-requests');
-            const resultPanel = document.getElementById('email-processing-result');
-            button.disabled = true;
-            button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Leyendo correos...';
-            apiRequest({ action: 'procesar_correos_inventario' })
-                .then(response => response.json()).then(result => {
-                    if (result.status !== 'success') throw new Error(result.message || 'No se pudieron procesar los correos');
-                    const stats = result.data || {};
-                    const reviewed = Number(stats.correosRevisados) || 0;
-                    const failures = Array.isArray(stats.detalleErrores) ? stats.detalleErrores : [];
-                    const summary = reviewed
-                        ? `Correos revisados: ${reviewed}; procesados: ${Number(stats.procesados) || 0}; errores: ${Number(stats.errores) || 0}; reintentos pendientes: ${Number(stats.reintentosPendientes) || 0}; sin procesar: ${Number(stats.correosSinProcesar) || 0}.`
-                        : 'No se encontraron correos sin leer en la bandeja de entrada.';
-                    const failureDetails = failures.length
-                        ? `<ul>${failures.map(failure => `<li><strong>${window.escapeHtml(failure.id)}</strong>: ${window.escapeHtml(failure.mensaje)}${failure.errorServicio ? ' (lectura detenida; este correo y los pendientes quedan sin leer. Revisa el acceso del proyecto a Gemini.)' : failure.reintentoPendiente ? ' (queda sin leer para reintentar)' : failure.etiquetadoParaRevision ? ' (se marcó como leído y se etiquetó para revisión)' : ''}${failure.errorAlEtiquetar ? ` (también falló el etiquetado: ${window.escapeHtml(failure.errorAlEtiquetar)})` : ''}</li>`).join('')}</ul>`
-                        : '';
-                    const alreadyTaggedNote = !reviewed && !failures.length
-                        ? '<p>Los mensajes etiquetados en una lectura anterior pueden estar marcados como leídos y por eso no se vuelven a procesar. Para reintentarlos, márcalos como no leídos en Gmail y pulsa de nuevo.</p>'
-                        : '';
-                    resultPanel.innerHTML = `<strong>${window.escapeHtml(summary)}</strong>${failureDetails}${alreadyTaggedNote}`;
-                    resultPanel.classList.toggle('has-errors', failures.length > 0);
-                    resultPanel.hidden = false;
-                    window.mostrarAlerta(summary, failures.length ? 'error' : reviewed ? 'success' : 'info');
-                    if (stats.procesados) window.cargarSolicitudes();
-                })
-                .catch(error => {
-                    resultPanel.textContent = error.message;
-                    resultPanel.classList.add('has-errors');
-                    resultPanel.hidden = false;
-                    window.mostrarAlerta(error.message, 'error');
-                })
-                .finally(() => {
-                    button.innerHTML = '<i class="fa-solid fa-envelope-open-text"></i> Leer correo';
-                    button.disabled = false;
-                });
-        };
-
         document.getElementById('btn-add-request-line').addEventListener('click', window.agregarLineaSolicitud);
         document.getElementById('btn-save-request').addEventListener('click', window.guardarSolicitud);
         document.getElementById('request-status-filter').addEventListener('change', window.cargarSolicitudes);
+        document.getElementById('btn-requests-refresh').addEventListener('click', () => window.cargarSolicitudes(true));
         document.getElementById('btn-dashboard-refresh').addEventListener('click', () => window.cargarDashboard(true));
-        document.getElementById('btn-capmovil-refresh').addEventListener('click', () => {
-            invalidateApiCache();
-            window.cargarCapMovil();
-        });
+        document.getElementById('btn-capmovil-refresh').addEventListener('click', () => window.cargarCapMovil(true));
         document.getElementById('btn-cap-cycle-cleanup').addEventListener('click', async event => {
             const button = event.currentTarget;
             if (!canReconcileInventory) {
@@ -2780,7 +2933,6 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 window.renderizarGraficoUnidades();
             });
         });
-        document.getElementById('btn-process-email-requests').addEventListener('click', window.procesarCorreosInventario);
     document.getElementById('btn-audit-inventory').addEventListener('click', window.auditarInventario);
     document.getElementById('btn-repair-inventory-formulas').addEventListener('click', window.repararFormulasInventario);
 
@@ -3869,7 +4021,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             const body = document.getElementById('equipment-table-body');
             if (!body) return;
             if (force) loadedSections.delete('equipos');
-            if (loadedSections.has('equipos') && Date.now() - loadedSections.get('equipos') < CLIENT_CACHE_MS) return;
+            if (loadedSections.has('equipos')) return;
             body.innerHTML = '<tr><td colspan="7">Cargando equipos...</td></tr>';
             const dateField = document.getElementById('equipment-date');
             if (!dateField.value) dateField.value = localDateValue();
@@ -3976,7 +4128,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 pendingEquipmentBatch = [];
                 window.renderizarLoteEquipos();
                 feedback.textContent = `${count} celulares registrados.`;
-                await Promise.all([window.cargarEquipos(), window.cargarDashboard()]);
+                await window.cargarEquipos();
                 window.mostrarAlerta(`${count} celulares registrados correctamente.`, 'success');
             } catch (error) {
                 const message = error.name === 'AbortError'
@@ -4065,7 +4217,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 selectedEquipmentIds.clear();
                 document.getElementById('equipment-select-visible').checked = false;
                 feedback.textContent = `${result.updated} estados actualizados${startsCycle ? '; inició el KPI de retorno' : closesCycle ? '; se cerraron los KPI de retorno' : ''}.`;
-                await Promise.all([window.cargarEquipos(), window.cargarDashboard()]);
+                await window.cargarEquipos();
             } catch (error) {
                 feedback.textContent = error.message;
             } finally {
@@ -4277,7 +4429,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 });
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo actualizar el estado');
-                await Promise.all([window.cargarEquipos(), window.cargarDashboard()]);
+                await window.cargarEquipos();
                 const message = startsServiceCycle
                     ? 'Trazabilidad iniciada; se medirá el tiempo hasta el retorno del celular.'
                     : closesServiceCycle
@@ -4305,7 +4457,7 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 const result = await response.json();
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo archivar el celular');
                 selectedEquipmentIds.delete(id);
-                await Promise.all([window.cargarEquipos(), window.cargarDashboard()]);
+                await window.cargarEquipos();
                 window.mostrarAlerta('Celular eliminado del inventario activo y archivado.', 'success');
             } catch (error) {
                 window.mostrarAlerta(error.message, 'error');
@@ -4648,19 +4800,30 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
             label.textContent = `Página ${page} de ${totalPages}`;
         };
 
-        window.cargarHistorial = function() {
+        window.cargarHistorial = function(force = false) {
             const body = document.getElementById('history-table-body');
             if (!body) {
                 window.mostrarAlerta('No se encontró la tabla del historial. Recarga la aplicación para actualizar su interfaz.', 'error');
                 return;
             }
-            body.innerHTML = '<tr><td colspan="9">Cargando movimientos...</td></tr>';
             const payload = {
                 action: 'obtener_movimientos',
                 desde: document.getElementById('history-from')?.value || '',
                 hasta: document.getElementById('history-to')?.value || '',
                 filtro: document.getElementById('history-filter')?.value.trim() || ''
             };
+            const cacheKey = JSON.stringify(payload);
+            if (force) {
+                historyCache = null;
+                invalidateApiCache();
+            }
+            if (historyCache?.key === cacheKey) {
+                historyMovementRows = historyCache.rows;
+                pruneHistoryFilters(0);
+                window.renderizarHistorial();
+                return Promise.resolve();
+            }
+            body.innerHTML = '<tr><td colspan="9">Cargando movimientos...</td></tr>';
 
             window.renderizarHistorialEquipos = function() {
                 const body = document.getElementById('equipment-history-table-body');
@@ -4686,29 +4849,42 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
                 }).join('');
             };
 
-            window.cargarHistorialEquipos = function() {
+            window.cargarHistorialEquipos = function(force = false) {
                 const body = document.getElementById('equipment-history-table-body');
                 if (!body) return;
-                body.innerHTML = '<tr><td colspan="6">Cargando movimientos de celulares...</td></tr>';
                 const payload = {
                     action: 'obtener_historial_equipos',
                     desde: document.getElementById('equipment-history-from')?.value || '',
                     hasta: document.getElementById('equipment-history-to')?.value || '',
                     filtro: document.getElementById('equipment-history-filter')?.value.trim() || ''
                 };
-                apiRequest(payload).then(response => response.json()).then(result => {
+                const cacheKey = JSON.stringify(payload);
+                if (force) {
+                    equipmentHistoryCache = null;
+                    invalidateApiCache();
+                }
+                if (equipmentHistoryCache?.key === cacheKey) {
+                    equipmentHistoryRows = equipmentHistoryCache.rows;
+                    equipmentHistoryPage = 1;
+                    window.renderizarHistorialEquipos();
+                    return Promise.resolve();
+                }
+                body.innerHTML = '<tr><td colspan="6">Cargando movimientos de celulares...</td></tr>';
+                return apiRequest(payload).then(response => response.json()).then(result => {
                     if (result.status !== 'success') throw new Error(result.message || 'No se pudo cargar el historial de celulares');
                     equipmentHistoryRows = Array.isArray(result.data) ? result.data : [];
+                    equipmentHistoryCache = { key: cacheKey, rows: equipmentHistoryRows };
                     equipmentHistoryPage = 1;
                     window.renderizarHistorialEquipos();
                 }).catch(error => {
                     body.innerHTML = `<tr><td colspan="6">${window.escapeHtml(error.message)}</td></tr>`;
                 });
             };
-            apiRequest(payload)
+            return apiRequest(payload)
                 .then(response => response.json()).then(result => {
                     if (result.status !== 'success') throw new Error(result.message || 'No se pudo cargar el historial');
                     historyMovementRows = Array.isArray(result.data) ? result.data : [];
+                    historyCache = { key: cacheKey, rows: historyMovementRows };
                     pruneHistoryFilters(0);
                     window.renderizarHistorial();
                 }).catch(error => { body.innerHTML = `<tr><td colspan="9">${window.escapeHtml(error.message)}</td></tr>`; });
@@ -4739,14 +4915,12 @@ import { apiRequest, invalidateApiCache } from "./services/api.js";
         };
 
         document.getElementById('btn-history-search').addEventListener('click', () => {
-            invalidateApiCache();
             historyPage = 1;
-            window.cargarHistorial();
+            window.cargarHistorial(true);
         });
         document.getElementById('btn-equipment-history-search').addEventListener('click', () => {
-            invalidateApiCache();
             equipmentHistoryPage = 1;
-            window.cargarHistorialEquipos();
+            window.cargarHistorialEquipos(true);
         });
         document.getElementById('history-previous').addEventListener('click', () => {
             if (historyPage > 1) { historyPage--; window.renderizarHistorial(); }

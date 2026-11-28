@@ -745,13 +745,12 @@ test('request receipt adds stock and delivery removes it exactly once', () => {
   const requestItems = [{
     idArticulo: 'CARG-USB', cantidad: 32, cliente: 'Cliente A', regional: 'Bogota', entregadoA: 'Ana'
   }];
-  assert.throws(() => context.createRequest_({ correoSolicitante: 'correo-invalido', items: requestItems }, session), /correo del solicitante/);
-  const created = response(context.createRequest_({ correoSolicitante: 'solicitante@example.com', items: requestItems }, session));
+  const created = response(context.createRequest_({ items: requestItems }, session));
   const request = { idSolicitud: created.idSolicitud };
   const requestSheet = spreadsheet.getSheetByName('Solicitudes accesorios');
   assert.equal(requestSheet.rows[1][19], 25000);
-  assert.equal(requestSheet.rows[1][20], 'solicitante@example.com');
-  assert.equal(response(context.getRequests_({}, session)).data[0].correoSolicitante, 'solicitante@example.com');
+  assert.equal(requestSheet.rows[1][20], '');
+  assert.equal(response(context.getRequests_({}, session)).data[0].correoSolicitante, undefined);
 
   assert.equal(stockFor(spreadsheet, 'CARG-USB'), 0);
   context.updateRequestStatus_({ ...request, estado: 'Revisión de disponibilidad' }, session);
@@ -810,26 +809,6 @@ test('request receipt adds stock and delivery removes it exactly once', () => {
   assert.equal(dashboard.data.lineasCompraConCostoMes, 1);
   assert.equal(dashboard.data.solicitudesEntregadasMes, 1);
   assert.equal(dashboard.data.tiempoPromedioEntregaHoras, 0);
-});
-
-test('linking a delivered request preserves the original Gmail URL for redirect', () => {
-  const { context, spreadsheet } = createRuntime();
-  context.Session.getEffectiveUser = () => ({ getEmail: () => 'teammate@example.com' });
-  const session = { usuario: 'solicitante', rol: 'usuario' };
-  const threadUrl = 'https://mail.google.com/mail/u/0/#inbox/thread-123456789';
-  assert.throws(() => context.createRequest_({
-    gmailThreadUrl: 'https://example.com/thread-123456789',
-    items: [{ idArticulo: 'CARG-USB', cantidad: 2, cliente: 'Cliente A', regional: 'Bogota', entregadoA: 'Ana' }]
-  }, session), /mail.google.com/);
-  const created = response(context.createRequest_({
-    items: [{ idArticulo: 'CARG-USB', cantidad: 2, cliente: 'Cliente A', regional: 'Bogota', entregadoA: 'Ana' }]
-  }, session));
-  const requestSheet = spreadsheet.getSheetByName('Solicitudes accesorios');
-  requestSheet.rows[1][9] = 'Entregada';
-  context.linkRequestThread_({ idSolicitud: created.idSolicitud, gmailThreadUrl: threadUrl }, session);
-  assert.equal(requestSheet.rows[1][22], threadUrl);
-  assert.equal(requestSheet.rows[1][21], 'thread-123456789');
-  assert.equal(response(context.getRequests_({}, session)).data[0].gmailThreadUrl, threadUrl);
 });
 
 test('availability review validates client stock and dispatches directly when available', () => {
@@ -940,13 +919,11 @@ test('client requests can be dispatched partially and receive only the remaining
   assert.equal(dashboard.lineasCompraConCostoMes, 2);
 });
 
-test('Communications requests go directly to supplier and close on receipt', () => {
+test('Communications requests accumulate supplier receipts and close only after the full order arrives', () => {
   const { context, spreadsheet } = createRuntime();
   const session = { usuario: 'solicitante', rol: 'usuario' };
   const created = response(context.createRequest_({
     tipoSolicitud: 'Comunicaciones',
-    correoSolicitante: 'ignored@example.com',
-    gmailThreadUrl: 'https://mail.google.com/mail/u/0/#inbox/thread-123456789',
     items: [{ idArticulo: 'CARG-USB', cantidad: 2 }]
   }, session));
 
@@ -965,30 +942,42 @@ test('Communications requests go directly to supplier and close on receipt', () 
 
   const request = response(context.getRequests_({}, session)).data[0];
   assert.equal(request.tipoSolicitud, 'Comunicaciones');
-  assert.equal(request.correoSolicitante, '');
-  assert.equal(request.gmailThreadUrl, '');
   assert.equal(request.items[0].cliente, 'Comunicaciones');
   assert.equal(request.items[0].entregadoA, 'Comunicaciones');
-  assert.throws(() => context.linkRequestThread_({
-    idSolicitud: created.idSolicitud,
-    gmailThreadUrl: 'https://mail.google.com/mail/u/0/#inbox/thread-abcdef123'
-  }, session), /correo nuevo/i);
 
-  const closed = response(context.updateRequestStatus_({
+  const firstReceipt = response(context.receiveSupplierPartially_({
     idSolicitud: created.idSolicitud,
-    estado: 'Cerrada'
+    cantidadesRecibidasEsperadas: [0],
+    items: [{ indice: 0, cantidad: 1 }]
+  }, session));
+  assert.equal(firstReceipt.estado, 'Recepción parcial');
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 1);
+  const afterFirstReceipt = response(context.getRequests_({}, session)).data[0].items[0];
+  assert.equal(afterFirstReceipt.cantidadRecibidaProveedor, 1);
+  assert.equal(afterFirstReceipt.cantidadPendienteProveedor, 1);
+  assert.throws(() => context.receiveSupplierPartially_({
+    idSolicitud: created.idSolicitud,
+    cantidadesRecibidasEsperadas: [0],
+    items: [{ indice: 0, cantidad: 1 }]
+  }, session), /cambió desde que se consultó/i);
+
+  const closed = response(context.receiveSupplierPartially_({
+    idSolicitud: created.idSolicitud,
+    cantidadesRecibidasEsperadas: [1],
+    items: [{ indice: 0, cantidad: 1 }]
   }, session));
   assert.equal(closed.estado, 'Cerrada');
   assert.equal(stockFor(spreadsheet, 'CARG-USB'), 2);
   const movements = spreadsheet.getSheetByName('Registro de Movimientos').rows;
   assert.equal(movements[1][3], 'Entrada');
-  assert.equal(movements[1][4], 2);
+  assert.equal(movements[1][4], 1);
   assert.equal(movements[1][7], 'Proveedor');
   assert.equal(movements[1][8], 'Comunicaciones');
+  assert.equal(movements[2][4], 1);
   assert.equal(response(context.getDashboard_(session)).data.solicitudesPendientes, 0);
 });
 
-test('request schema adds email and Gmail thread columns without shifting existing data', () => {
+test('request schema adds receipt tracking columns without shifting existing data', () => {
   const { context, spreadsheet } = createRuntime();
   const oldHeaders = context.CONFIG.requestHeaders.slice(0, 20);
   const oldRow = ['legacy-request', new Date(), 'operador', 'Cliente A', 'Bogota', 'Ana', 'CARG-USB', 'Cargador USB', 1,
@@ -1007,8 +996,72 @@ test('request schema adds email and Gmail thread columns without shifting existi
   assert.equal(sheet.rows[0][25], 'Tipo_Solicitud');
   assert.equal(sheet.rows[0][26], 'Cantidad_Entregada');
   assert.equal(sheet.rows[0][27], 'Cantidad_Solicitada_Proveedor');
-  assert.equal(sheet.getMaxColumns(), 28);
+  assert.equal(sheet.rows[0][28], 'Cantidad_Recibida_Proveedor');
+  assert.equal(sheet.rows[0][29], 'Cantidad_Faltante_Cerrada');
+  assert.equal(sheet.getMaxColumns(), 30);
   assert.deepEqual(JSON.parse(JSON.stringify(sheet.rows[1].slice(0, 20))), JSON.parse(JSON.stringify(oldRow)));
+});
+
+test('partial client receipts add only delivered units and close an unrecovered balance with justification', () => {
+  const { context, spreadsheet } = createRuntime();
+  const session = { usuario: 'operador', rol: 'usuario' };
+  const created = response(context.createRequest_({ items: [{
+    idArticulo: 'CARG-USB', cantidad: 3, cliente: 'Cliente A', regional: 'Bogota', entregadoA: 'Ana'
+  }] }, session));
+  const request = { idSolicitud: created.idSolicitud };
+  context.updateRequestStatus_({ ...request, estado: 'Revisión de disponibilidad' }, session);
+  context.updateRequestStatus_({ ...request, estado: 'Solicitada', proveedor: 'Proveedor Uno' }, session);
+
+  assert.throws(() => context.receiveSupplierPartially_({
+    ...request, cantidadesRecibidasEsperadas: [0], items: [{ indice: 0, cantidad: 4 }]
+  }, session), /cantidades pendientes de proveedor invalidas/i);
+  const partial = response(context.receiveSupplierPartially_({
+    ...request, cantidadesRecibidasEsperadas: [0], items: [{ indice: 0, cantidad: 1 }]
+  }, session));
+  assert.equal(partial.estado, 'Recepción parcial');
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 1);
+  assert.throws(() => context.closeSupplierBalance_({
+    ...request, justificacion: ''
+  }, session), /motivo de cierre/i);
+
+  const closed = response(context.closeSupplierBalance_({
+    ...request, justificacion: 'Proveedor confirmó que no tiene disponibilidad'
+  }, session));
+  assert.equal(closed.estado, 'Cerrada');
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 1);
+  const stored = response(context.getRequests_({}, session)).data[0];
+  assert.equal(stored.estado, 'Cerrada');
+  assert.equal(stored.items[0].cantidadRecibidaProveedor, 1);
+  assert.equal(stored.items[0].cantidadPendienteProveedor, 0);
+  assert.equal(stored.items[0].cantidadFaltanteCerrada, 2);
+  assert.match(stored.observaciones, /no tiene disponibilidad/);
+  assert.equal(spreadsheet.getSheetByName('Registro de Movimientos').getLastRow(), 2);
+  assert.throws(() => context.receiveSupplierPartially_({
+    ...request, cantidadesRecibidasEsperadas: [1], items: [{ indice: 0, cantidad: 1 }]
+  }, session), /no está habilitada/i);
+});
+
+test('a supplier balance can be explicitly closed even when no units arrived', () => {
+  const { context, spreadsheet } = createRuntime();
+  const session = { usuario: 'operador', rol: 'usuario' };
+  const created = response(context.createRequest_({ items: [{
+    idArticulo: 'CARG-USB', cantidad: 2, cliente: 'Cliente A', regional: 'Bogota', entregadoA: 'Ana'
+  }] }, session));
+  const request = { idSolicitud: created.idSolicitud };
+  context.updateRequestStatus_({ ...request, estado: 'Revisión de disponibilidad' }, session);
+  context.updateRequestStatus_({ ...request, estado: 'Solicitada', proveedor: 'Proveedor Uno' }, session);
+  const beforeClose = spreadsheet.getSheetByName('Registro de Movimientos').getLastRow();
+
+  const closed = response(context.closeSupplierBalance_({
+    ...request, justificacion: 'Proveedor informó que no había unidades'
+  }, session));
+  assert.equal(closed.estado, 'Cerrada');
+  assert.equal(stockFor(spreadsheet, 'CARG-USB'), 0);
+  assert.equal(spreadsheet.getSheetByName('Registro de Movimientos').getLastRow(), beforeClose);
+  const stored = response(context.getRequests_({}, session)).data[0];
+  assert.equal(stored.items[0].cantidadRecibidaProveedor, 0);
+  assert.equal(stored.items[0].cantidadFaltanteCerrada, 2);
+  assert.match(stored.observaciones, /no había unidades/);
 });
 
 test('request response summarizes accessory quantities across separate lines', () => {
@@ -1075,319 +1128,7 @@ test('registered or ordered requests can be annulled before receipt without inve
   assert.equal(movements.getLastRow(), 1);
 });
 
-test('AI extraction requests JSON and maps an email request to inventory exactly once', () => {
-  const { context, spreadsheet } = createRuntime();
-  const getRequest = mockAi(context, {
-    articulo: 'CARG-USB',
-    cliente: 'Cliente de correo',
-    regional: 'Bogota',
-    entregado_a: 'Ana Perez',
-    cantidad: 2
-  });
-  const extracted = context.extractInventoryRequest_('Solicito dos cargadores para Ana.');
-  assert.equal(getRequest().url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
-  assert.equal(getRequest().options.headers['x-goog-api-key'], 'test-key');
-  const payload = JSON.parse(getRequest().options.payload);
-  assert.equal(payload.generationConfig.responseMimeType, 'application/json');
-  assert.match(payload.systemInstruction.parts[0].text, /sin Markdown/);
-  assert.match(payload.systemInstruction.parts[0].text, /SKU exacto/);
-  assert.match(payload.contents[0].parts[0].text, /Correo a procesar/);
-  assert.match(payload.contents[0].parts[0].text, /CARG-USB/);
-
-  const requestId = context.insertEmailRequest_(extracted, 'gmail-message-1');
-  const sheet = spreadsheet.getSheetByName('Solicitudes accesorios');
-  assert.equal(sheet.rows.length, 2);
-  assert.equal(sheet.rows[1][0], requestId);
-  assert.equal(sheet.rows[1][2], 'Correo automatico');
-  assert.equal(sheet.rows[1][6], 'CARG-USB');
-  assert.equal(sheet.rows[1][8], 2);
-  assert.equal(sheet.rows[1][9], 'Registrada');
-  assert.match(sheet.rows[1][16], /generada automaticamente desde correo/);
-  assert.equal(context.insertEmailRequest_(extracted, 'gmail-message-1'), requestId);
-  assert.throws(
-    () => context.insertEmailRequest_([], 'empty-result'),
-    /Gemini no identifico articulos/
-  );
-  assert.equal(sheet.rows.length, 2);
-});
-
-test('email processing isolates invalid messages and labels them for review', () => {
-  const { context, spreadsheet } = createRuntime();
-  const goodMessage = {
-    isUnread: () => true,
-    getId: () => 'good-message',
-    getPlainBody: () => 'Solicito cargador para Ana',
-    markRead() { this.read = true; }
-  };
-  const invalidMessage = {
-    isUnread: () => true,
-    getId: () => 'invalid-message',
-    getPlainBody: () => 'Mensaje sin articulo en catalogo',
-    markRead() { this.read = true; }
-  };
-  const thread = {
-    getMessages: () => [goodMessage, invalidMessage],
-    addLabel(label) { this.label = label; }
-  };
-  const extractedByBody = {
-    'Solicito cargador para Ana': {
-      articulo: 'CARG-USB', cliente: 'Cliente A', regional: 'Bogota',
-      entregado_a: 'Ana', cantidad: 1
-    },
-    'Mensaje sin articulo en catalogo': {
-      articulo: 'Articulo desconocido', cliente: 'Cliente A', regional: 'Bogota',
-      entregado_a: 'Ana', cantidad: 1
-    }
-  };
-  context.UrlFetchApp = {
-    fetch(_url, options) {
-      const prompt = JSON.parse(options.payload).contents[0].parts[0].text;
-      const body = Object.keys(extractedByBody).find(text => prompt.endsWith(text));
-      return {
-        getResponseCode: () => 200,
-        getContentText: () => JSON.stringify({
-          candidates: [{ content: { parts: [{ text: JSON.stringify(extractedByBody[body]) }] } }]
-        })
-      };
-    }
-  };
-  let createdLabel = '';
-  let searchArguments;
-  context.GmailApp = {
-    search(...args) { searchArguments = args; return [thread]; },
-    getUserLabelByName: () => null,
-    createLabel(name) { createdLabel = name; return { name }; }
-  };
-
-  const result = context.procesarCorreosInventario();
-  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
-    hilosEncontrados: 1,
-    correosRevisados: 2,
-    correosSinProcesar: 0,
-    procesados: 1,
-    errores: 1,
-    reintentosPendientes: 0,
-    lecturaDetenida: false,
-    detalleErrores: [{
-      id: 'invalid-message',
-      mensaje: 'Articulo inexistente o inactivo en el inventario: Articulo desconocido',
-      reintentoPendiente: false,
-      errorServicio: false,
-      etiquetadoParaRevision: true
-    }]
-  });
-  assert.equal(goodMessage.read, true);
-  assert.equal(invalidMessage.read, true);
-  assert.equal(createdLabel, 'Inventario/Error de procesamiento');
-  assert.equal(thread.label.name, createdLabel);
-  assert.equal(spreadsheet.getSheetByName('Solicitudes accesorios').rows.length, 2);
-  assert.deepEqual(searchArguments, ['in:inbox is:unread', 0, 50]);
-});
-
-test('mail worker refuses to scan when executed by an account other than the dedicated mailbox', () => {
-  const { context } = createRuntime();
-  context.Session.getEffectiveUser = () => ({ getEmail: () => 'owner@example.com' });
-  let searched = false;
-  context.GmailApp = { search() { searched = true; return []; } };
-
-  assert.throws(
-    () => context.procesarCorreosInventario(),
-    /debe ejecutarse como sol\.comunicaciones\.g4s@gmail\.com/
-  );
-  assert.equal(searched, false);
-});
-
-test('temporary Gemini 503 retries and leaves email unread until a later run succeeds', () => {
-  const { context, spreadsheet } = createRuntime();
-  let unread = true;
-  const message = {
-    isUnread: () => unread,
-    getId: () => 'temporary-outage-message',
-    getPlainBody: () => 'Solicito cargador para Ana',
-    markRead() { unread = false; }
-  };
-  const thread = { getMessages: () => [message], addLabel() { throw new Error('Should not label transient failures'); } };
-  context.GmailApp = { search: () => [thread] };
-  let fetchCalls = 0;
-  context.UrlFetchApp = {
-    fetch() {
-      fetchCalls++;
-      if (fetchCalls <= 3) {
-        return {
-          getResponseCode: () => 503,
-          getContentText: () => '{"error":{"message":"temporary overload"}}'
-        };
-      }
-      return {
-        getResponseCode: () => 200,
-        getContentText: () => JSON.stringify({
-          candidates: [{
-            content: {
-              parts: [{
-                text: JSON.stringify({
-                    articulo: 'CARG-USB', cliente: 'Cliente A', regional: 'Bogota',
-                  entregado_a: 'Ana', cantidad: 1
-                })
-              }]
-            }
-          }]
-        })
-      };
-    }
-  };
-
-  const failedRun = context.procesarCorreosInventario();
-  const failedResult = JSON.parse(JSON.stringify(failedRun));
-  assert.equal(failedResult.hilosEncontrados, 1);
-  assert.equal(failedResult.correosRevisados, 1);
-  assert.equal(failedResult.procesados, 0);
-  assert.equal(failedResult.errores, 1);
-  assert.equal(failedResult.reintentosPendientes, 1);
-  assert.equal(failedResult.lecturaDetenida, false);
-  assert.equal(failedResult.detalleErrores[0].id, 'temporary-outage-message');
-  assert.match(failedResult.detalleErrores[0].mensaje, /HTTP 503/);
-  assert.equal(failedResult.detalleErrores[0].reintentoPendiente, true);
-  assert.equal(failedResult.detalleErrores[0].errorServicio, false);
-  assert.equal(unread, true);
-  assert.equal(fetchCalls, 3);
-  assert.equal(spreadsheet.getSheetByName('Solicitudes accesorios'), null);
-
-  const successfulRun = context.procesarCorreosInventario();
-  assert.deepEqual(JSON.parse(JSON.stringify(successfulRun)), {
-    hilosEncontrados: 1,
-    correosRevisados: 1,
-    correosSinProcesar: 0,
-    procesados: 1,
-    errores: 0,
-    reintentosPendientes: 0,
-    lecturaDetenida: false,
-    detalleErrores: []
-  });
-  assert.equal(unread, false);
-  assert.equal(spreadsheet.getSheetByName('Solicitudes accesorios').rows.length, 2);
-});
-
-test('Gemini quota 429 observes retry time and does not spend quota again before reset', () => {
-  const { context } = createRuntime();
-  let unread = true;
-  const message = {
-    isUnread: () => unread,
-    getId: () => 'quota-message',
-    getPlainBody: () => 'Solicitud de inventario',
-    markRead() { unread = false; }
-  };
-  const thread = {
-    getMessages: () => [message],
-    addLabel() { throw new Error('Quota errors should remain unread for retry'); }
-  };
-  context.GmailApp = { search: () => [thread] };
-  let fetchCalls = 0;
-  context.UrlFetchApp = {
-    fetch() {
-      fetchCalls++;
-      return {
-        getResponseCode: () => 429,
-        getContentText: () => JSON.stringify({
-          error: {
-            message: 'You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_requests. Please retry in 21h30m35.2s.',
-            status: 'RESOURCE_EXHAUSTED'
-          }
-        })
-      };
-    }
-  };
-
-  const firstRun = context.procesarCorreosInventario();
-  const firstResult = JSON.parse(JSON.stringify(firstRun));
-  assert.equal(firstResult.correosRevisados, 1);
-  assert.equal(firstResult.errores, 1);
-  assert.equal(firstResult.reintentosPendientes, 1);
-  assert.equal(firstResult.lecturaDetenida, false);
-  assert.match(firstResult.detalleErrores[0].mensaje, /HTTP 429/);
-  assert.equal(firstResult.detalleErrores[0].errorServicio, false);
-  assert.equal(fetchCalls, 1);
-  assert.equal(unread, true);
-
-  const secondRun = context.procesarCorreosInventario();
-  const secondResult = JSON.parse(JSON.stringify(secondRun));
-  assert.equal(secondResult.correosRevisados, 1);
-  assert.equal(secondResult.errores, 1);
-  assert.equal(secondResult.reintentosPendientes, 1);
-  assert.equal(secondResult.lecturaDetenida, false);
-  assert.match(secondResult.detalleErrores[0].mensaje, /Gemini alcanzo la cuota/);
-  assert.equal(secondResult.detalleErrores[0].errorServicio, false);
-  assert.equal(fetchCalls, 1);
-  assert.equal(unread, true);
-});
-
-test('email worker reports zero unread emails explicitly', () => {
-  const { context } = createRuntime();
-  context.GmailApp = { search: () => [] };
-
-  assert.deepEqual(JSON.parse(JSON.stringify(context.procesarCorreosInventario())), {
-    hilosEncontrados: 0,
-    correosRevisados: 0,
-    correosSinProcesar: 0,
-    procesados: 0,
-    errores: 0,
-    reintentosPendientes: 0,
-    lecturaDetenida: false,
-    detalleErrores: []
-  });
-});
-
-test('Gemini permission denial stops the batch and leaves all affected emails unread', () => {
-  const { context } = createRuntime();
-  let firstUnread = true;
-  let secondUnread = true;
-  let fetchCalls = 0;
-  let labelsCreated = 0;
-  const firstMessage = {
-    isUnread: () => firstUnread,
-    getId: () => 'permission-denied-first',
-    getPlainBody: () => 'Solicitud uno',
-    markRead() { firstUnread = false; }
-  };
-  const secondMessage = {
-    isUnread: () => secondUnread,
-    getId: () => 'permission-denied-second',
-    getPlainBody: () => 'Solicitud dos',
-    markRead() { secondUnread = false; }
-  };
-  const threads = [
-    { getMessages: () => [firstMessage], addLabel() { assert.fail('Service errors must not label mail'); } },
-    { getMessages: () => [secondMessage], addLabel() { assert.fail('Skipped mail must not be labeled'); } }
-  ];
-  context.GmailApp = {
-    search: () => threads,
-    getUserLabelByName: () => null,
-    createLabel() { labelsCreated++; }
-  };
-  context.UrlFetchApp = {
-    fetch() {
-      fetchCalls++;
-      return {
-        getResponseCode: () => 403,
-        getContentText: () => '{"error":{"message":"Your project has been denied access.","status":"PERMISSION_DENIED"}}'
-      };
-    }
-  };
-
-  const result = JSON.parse(JSON.stringify(context.procesarCorreosInventario()));
-  assert.equal(result.correosRevisados, 1);
-  assert.equal(result.correosSinProcesar, 1);
-  assert.equal(result.errores, 1);
-  assert.equal(result.reintentosPendientes, 1);
-  assert.equal(result.lecturaDetenida, true);
-  assert.equal(result.detalleErrores[0].errorServicio, true);
-  assert.equal(result.detalleErrores[0].reintentoPendiente, true);
-  assert.equal(fetchCalls, 1);
-  assert.equal(labelsCreated, 0);
-  assert.equal(firstUnread, true);
-  assert.equal(secondUnread, true);
-});
-
-test('email worker configuration removes old triggers without creating new ones', () => {
+test('legacy email trigger cleanup removes old triggers without creating new ones', () => {
   const { context } = createRuntime();
   const removed = [];
   const oldTrigger = { getHandlerFunction: () => 'procesarCorreosInventario' };
@@ -1398,32 +1139,10 @@ test('email worker configuration removes old triggers without creating new ones'
     newTrigger() { assert.fail('Manual-only setup must not create a trigger'); }
   };
 
-  const result = context.configurarProcesamientoCorreos();
+  const result = context.desactivarProcesamientoAutomaticoCorreos();
   assert.deepEqual(removed, [oldTrigger]);
   assert.match(result, /desactivado/);
   assert.match(result, /1$/);
-});
-
-test('manual email processing is restricted to admins and returns worker counts', () => {
-  const { context } = createRuntime();
-  let runs = 0;
-  context.procesarCorreosInventario = () => {
-    runs++;
-    return { procesados: 2, errores: 1, reintentosPendientes: 1 };
-  };
-
-  assert.throws(
-    () => context.processEmailRequests_({ usuario: 'operador', rol: 'usuario' }),
-    /Solo un administrador/
-  );
-  assert.equal(runs, 0);
-
-  const result = response(context.processEmailRequests_({ usuario: 'administrador', rol: 'admin' }));
-  assert.deepEqual(result, {
-    status: 'success',
-    data: { procesados: 2, errores: 1, reintentosPendientes: 1 }
-  });
-  assert.equal(runs, 1);
 });
 
 test('catalog write permissions are enforced for selected users on the server', () => {
