@@ -161,7 +161,7 @@ function doPost(e) {
     if (action === "obtener_movimientos") return getMovements_(data, session);
     if (action === "auditar_inventario") return auditInventory_(session);
     if (action === "reparar_formulas_inventario") return rebuildInventoryFormulas_(session);
-    if (action === "obtener_dashboard") return getDashboard_(session);
+    if (action === "obtener_dashboard") return getDashboard_(session, data);
     if (action === "obtener_capmovil") return getCapMovil_(session);
     if (action === "importar_historial_cap") return importCapHistory_(data, session);
     if (action === "limpiar_ciclos_cap_sin_imei") return cleanCapCyclesWithoutImei_(session);
@@ -409,33 +409,37 @@ function getMovements_(data, session) {
   var from = clean_(data.desde, 30);
   var to = clean_(data.hasta, 30);
   var filter = clean_(data.filtro, 200).toLowerCase();
+  var page = pagination_(data, 500);
   var result = [];
-  for (var i = 1; i < rows.length; i++) {
-    if (!rows[i][0]) continue;
-    var date = rows[i][1] instanceof Date ? rows[i][1] : new Date(rows[i][1]);
+  var total = 0;
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var row = rows[i];
+    if (!row[0]) continue;
+    var date = row[1] instanceof Date ? row[1] : new Date(row[1]);
     var dateKey = isNaN(date.getTime()) ? "" : Utilities.formatDate(date, Session.getScriptTimeZone(), "yyyy-MM-dd");
-    var text = rows[i].slice(0, 17).join(" ").toLowerCase();
     if (from && dateKey < from) continue;
     if (to && dateKey > to) continue;
+    var text = row.slice(0, 17).join(" ").toLowerCase();
     if (filter && text.indexOf(filter) < 0) continue;
-    result.push({
-      idTransaccion: clean_(rows[i][0], 100), fechaHora: date,
-      idArticulo: clean_(rows[i][2], 100), tipoMovimiento: clean_(rows[i][3], 100),
-      cantidad: number_(rows[i][4]), registradoPor: clean_(rows[i][5], 100),
-      entregadoA: clean_(rows[i][6], 150), clienteProveedor: clean_(rows[i][7], 150),
-      regional: clean_(rows[i][8], 100), estado: clean_(rows[i][9], 50) || "Confirmado",
-      relacionada: clean_(rows[i][10], 100), motivo: clean_(rows[i][11], 200),
-      regionalOrigen: clean_(rows[i][12], 100), regionalDestino: clean_(rows[i][13], 100),
-      justificacionAnulacion: clean_(rows[i][16], 500)
-    });
+    if (total >= page.offset && result.length < page.limit) {
+      result.push({
+        idTransaccion: clean_(row[0], 100), fechaHora: date,
+        idArticulo: clean_(row[2], 100), tipoMovimiento: clean_(row[3], 100),
+        cantidad: number_(row[4]), registradoPor: clean_(row[5], 100),
+        entregadoA: clean_(row[6], 150), clienteProveedor: clean_(row[7], 150),
+        regional: clean_(row[8], 100), estado: clean_(row[9], 50) || "Confirmado",
+        relacionada: clean_(row[10], 100), motivo: clean_(row[11], 200),
+        regionalOrigen: clean_(row[12], 100), regionalDestino: clean_(row[13], 100),
+        justificacionAnulacion: clean_(row[16], 500)
+      });
+    }
+    total++;
   }
-  result.reverse();
-  var page = pagination_(data, 500);
   return json_({
     status: "success",
     usuario: session.usuario,
-    data: result.slice(page.offset, page.offset + page.limit),
-    pagination: { offset: page.offset, limit: page.limit, total: result.length, hasMore: page.offset + page.limit < result.length }
+    data: result,
+    pagination: { offset: page.offset, limit: page.limit, total: total, hasMore: page.offset + page.limit < total }
   });
 }
 
@@ -450,11 +454,19 @@ function pagination_(data, defaultLimit) {
 
 function getCapMovil_(session) {
   var now = new Date();
-  var equipmentMetrics = getEquipmentDashboardMetrics_(now);
-  var historyRows = equipmentHistorySheet_().getDataRange().getValues();
-  var repairLotRows = capRepairSheet_().getDataRange().getValues();
-  var equipmentRows = equipmentSheet_().getDataRange().getValues();
+  var equipmentSheet = equipmentSheet_();
+  sincronizarUbicacionesEquipos_(equipmentSheet);
+  var equipmentRows = equipmentSheet.getDataRange().getValues();
   var archivedRows = equipmentArchiveSheet_().getDataRange().getValues();
+  var historyRows = equipmentHistorySheet_().getDataRange().getValues();
+  var historyEvents = chronologicalEquipmentHistory_(historyRows);
+  var equipmentMetrics = getEquipmentDashboardMetrics_(now, {
+    equipmentRows: equipmentRows,
+    archivedRows: archivedRows,
+    historyRows: historyRows,
+    historyEvents: historyEvents
+  });
+  var repairLotRows = capRepairSheet_().getDataRange().getValues();
   var imeiById = Object.create(null);
   equipmentRows.slice(1).concat(archivedRows.slice(1)).forEach(function(row) {
     var equipmentId = clean_(row[0], 100);
@@ -481,7 +493,6 @@ function getCapMovil_(session) {
   var open = Object.create(null);
   var lastDamageReasonById = Object.create(null);
   var cycles = [];
-  var historyEvents = chronologicalEquipmentHistory_(historyRows);
   for (var h = 0; h < historyEvents.length; h++) {
     var history = historyEvents[h].row;
     var id = clean_(history[2], 100);
@@ -930,7 +941,7 @@ function capHistoryDate_(value) {
   return date;
 }
 
-function getDashboard_(session) {
+function getDashboard_(session, options) {
   var inventory = inventorySheet_();
   var inventoryRows = inventory.getDataRange().getValues();
   var movementRows = movementSheet_().getDataRange().getValues();
@@ -1034,8 +1045,9 @@ function getDashboard_(session) {
     }
   });
   var purchasesLastSixMonths = purchaseMonthKeys.reduce(function(total, key) { return total + purchaseCounts[key]; }, 0);
-  var equipmentMetrics = getEquipmentDashboardMetrics_(now);
-  var movementRows = movementSheet_().getDataRange().getValues();
+  var equipmentMetrics = options && options.incluirMetricasCelulares === false
+    ? null
+    : getEquipmentDashboardMetrics_(now);
   var movementsThisMonth = 0;
   for (var k = 1; k < movementRows.length; k++) {
     var movementRow = movementRows[k];
@@ -1146,13 +1158,22 @@ function getDashboard_(session) {
   });
 }
 
-function getEquipmentDashboardMetrics_(now) {
-  archivarEquiposDisposicionFinal();
-  var sheet = equipmentSheet_();
-  sincronizarUbicacionesEquipos_(sheet);
-  var equipmentRows = sheet.getDataRange().getValues();
-  var archivedRows = equipmentArchiveSheet_().getDataRange().getValues();
-  var historyRows = equipmentHistorySheet_().getDataRange().getValues();
+function getEquipmentDashboardMetrics_(now, source) {
+  var equipmentRows;
+  var archivedRows;
+  var historyRows;
+  if (source) {
+    equipmentRows = source.equipmentRows;
+    archivedRows = source.archivedRows;
+    historyRows = source.historyRows;
+  } else {
+    archivarEquiposDisposicionFinal();
+    var sheet = equipmentSheet_();
+    sincronizarUbicacionesEquipos_(sheet);
+    equipmentRows = sheet.getDataRange().getValues();
+    archivedRows = equipmentArchiveSheet_().getDataRange().getValues();
+    historyRows = equipmentHistorySheet_().getDataRange().getValues();
+  }
   var serviceStates = ["Enviados CAP", "Garantía"];
   var returnStates = ["Disponible", "Dañado", "Despachado a puesto"];
   var openCycles = Object.create(null);
@@ -1171,7 +1192,9 @@ function getEquipmentDashboardMetrics_(now) {
     }
   }
 
-  var historyEvents = chronologicalEquipmentHistory_(historyRows);
+  var historyEvents = source && source.historyEvents
+    ? source.historyEvents
+    : chronologicalEquipmentHistory_(historyRows);
   for (var i = 0; i < historyEvents.length; i++) {
     var history = historyEvents[i].row;
     var equipmentId = clean_(history[2], 100);
@@ -1730,26 +1753,28 @@ function getRequests_(data, session) {
       costoUnitario: number_(row[19])
     });
   }
-  Object.keys(grouped).forEach(function(id) {
+  var result = Object.keys(grouped).map(function(id) { return grouped[id]; });
+  result.sort(function(first, second) { return new Date(second.fechaRegistro).getTime() - new Date(first.fechaRegistro).getTime(); });
+  var page = pagination_(data, 300);
+  var total = result.length;
+  result = result.slice(page.offset, page.offset + page.limit);
+  result.forEach(function(request) {
     var totals = Object.create(null);
-    grouped[id].items.forEach(function(item) {
+    request.items.forEach(function(item) {
       var name = item.descripcion || item.idArticulo;
       var key = String(name).trim().toLocaleLowerCase();
       if (!totals[key]) totals[key] = { nombre: name, cantidad: 0 };
       totals[key].cantidad += item.cantidad;
     });
-    grouped[id].resumenAccesorios = Object.keys(totals).map(function(key) {
+    request.resumenAccesorios = Object.keys(totals).map(function(key) {
       return totals[key];
     });
   });
-  var result = Object.keys(grouped).map(function(id) { return grouped[id]; });
-  result.sort(function(first, second) { return new Date(second.fechaRegistro).getTime() - new Date(first.fechaRegistro).getTime(); });
-  var page = pagination_(data, 300);
   return json_({
     status: "success",
     usuario: session.usuario,
-    data: result.slice(page.offset, page.offset + page.limit),
-    pagination: { offset: page.offset, limit: page.limit, total: result.length, hasMore: page.offset + page.limit < result.length }
+    data: result,
+    pagination: { offset: page.offset, limit: page.limit, total: total, hasMore: page.offset + page.limit < total }
   });
 }
 
@@ -2667,7 +2692,6 @@ function ensureInventoryCostColumn_(sheet) {
 }
 
 function getEquipment_(session) {
-  archivarEquiposDisposicionFinal();
   var sheet = equipmentSheet_();
   sincronizarUbicacionesEquipos_(sheet);
   var rows = sheet.getDataRange().getValues();
@@ -3834,23 +3858,15 @@ function sincronizarUbicacionesEquipos_(equipmentSheet) {
     if (!header || !header.locationColumn) return;
     var masterRowCount = master.getLastRow() - header.row;
     if (masterRowCount < 1) return;
-    var imeiValues = header.imeiColumns.map(function(column) {
-      return master.getRange(header.row + 1, column, masterRowCount, 1).getDisplayValues();
-    });
-    var modelValues = header.modelColumn
-      ? master.getRange(header.row + 1, header.modelColumn, masterRowCount, 1).getDisplayValues()
-      : null;
-    var typeValues = header.typeColumn
-      ? master.getRange(header.row + 1, header.typeColumn, masterRowCount, 1).getDisplayValues()
-      : null;
-    var locationValues = master.getRange(header.row + 1, header.locationColumn, masterRowCount, 1).getDisplayValues();
+    var columns = master.getLastColumn();
+    var values = master.getRange(header.row + 1, 1, masterRowCount, columns).getDisplayValues();
     for (var masterRow = 0; masterRow < masterRowCount; masterRow++) {
-      if ((modelValues && isSimRecord_(modelValues[masterRow][0])) ||
-          (typeValues && isSimRecord_(typeValues[masterRow][0]))) continue;
-      imeiValues.forEach(function(columnValues) {
-        var imei = String(columnValues[masterRow][0] || "").replace(/\D/g, "");
+      if ((header.modelColumn && isSimRecord_(values[masterRow][header.modelColumn - 1])) ||
+          (header.typeColumn && isSimRecord_(values[masterRow][header.typeColumn - 1]))) continue;
+      header.imeiColumns.forEach(function(column) {
+        var imei = String(values[masterRow][column - 1] || "").replace(/\D/g, "");
         if (imei && !Object.prototype.hasOwnProperty.call(locations, imei)) {
-          locations[imei] = clean_(locationValues[masterRow][0], 200);
+          locations[imei] = clean_(values[masterRow][header.locationColumn - 1], 200);
         }
       });
     }

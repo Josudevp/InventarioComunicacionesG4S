@@ -464,6 +464,28 @@ test('dashboard includes the last twelve months of incoming and outgoing unit to
   assert.equal(currentMonthTotals.salidas, 2);
 });
 
+test('dashboard can skip cellphone metrics and reuse its movement sheet read', () => {
+  const { context } = createRuntime();
+  let movementSheetReads = 0;
+  const getMovementSheet = context.movementSheet_;
+  context.movementSheet_ = () => {
+    movementSheetReads++;
+    return getMovementSheet();
+  };
+  context.getEquipmentDashboardMetrics_ = () => {
+    throw new Error('Cellphone metrics should not be loaded for the dashboard view');
+  };
+
+  const dashboard = response(context.getDashboard_(
+    { usuario: 'administrador', rol: 'admin' },
+    { incluirMetricasCelulares: false }
+  ));
+
+  assert.equal(dashboard.status, 'success');
+  assert.equal(dashboard.data.celulares, null);
+  assert.equal(movementSheetReads, 1);
+});
+
 test('inventory insights calculate coverage, replenishment, request aging, SLA, stagnant stock, and ABC', () => {
   const { context, spreadsheet } = createRuntime();
   const now = new Date();

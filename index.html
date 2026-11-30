@@ -9,6 +9,8 @@
     <meta name="description" content="Gestión segura del inventario de comunicaciones G4S">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=()">
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
     <link rel="icon" href="assets/favicon.ico" sizes="16x16" type="image/x-icon">
     <link rel="apple-touch-icon" href="assets/g4s-logo-.svg">
 </head>
@@ -558,6 +560,7 @@
                     <h1 class="inventory-section-title">Inventario de accesorios</h1>
                     <h3 style="margin-top:0; color:var(--g4s-black);">Catálogo actual</h3>
                     <p class="helper-text">Consulta existencias e identifica artículos con sus imágenes locales.</p>
+                    <p id="catalog-recommendation-note" class="helper-text" role="status" aria-live="polite"></p>
                     <div class="catalog-toolbar">
                         <input type="search" id="catalog-filter" placeholder="Buscar SKU o descripción" aria-label="Buscar en catálogo">
                         <select id="catalog-stock-filter" aria-label="Filtrar por estado">
@@ -569,8 +572,8 @@
                     </div>
                     <div class="catalog-table-wrap">
                         <table class="catalog-table">
-                            <thead><tr><th>Foto</th><th>SKU</th><th>Descripción</th><th>Stock</th><th>Costo unitario</th><th>Mínimo</th><th>Estado</th><th>Activo</th><th>Acción</th></tr></thead>
-                            <tbody id="catalog-table-body"><tr><td colspan="9">Cargando catálogo...</td></tr></tbody>
+                            <thead><tr><th>Foto</th><th>SKU</th><th>Descripción</th><th>Stock</th><th>Compra recomendada</th><th>Costo unitario</th><th>Mínimo</th><th>Estado</th><th>Activo</th><th>Acción</th></tr></thead>
+                            <tbody id="catalog-table-body"><tr><td colspan="10">Cargando catálogo...</td></tr></tbody>
                         </table>
                     </div>
                 </div>

@@ -47,6 +47,7 @@ npm run preview
 
 * Inicio de sesión en bóveda separada, cambio de contraseña y cierre de sesión por inactividad.
 * Búsqueda del catálogo con Choices.js, alta y edición de accesorios.
+* El inventario de accesorios indica las unidades recomendadas para comprar por modelo, calculadas según los celulares disponibles más 5 unidades de respaldo. El vidrio templado de G22, G23 y G24 se calcula en conjunto.
 * Inventario independiente de celulares devueltos, identificado por serial, con fecha de recepción, modelo, daño/reparación, estado operativo y bitácora de cambios de estado.
 * Selector de sección después del inicio de sesión para ingresar al inventario de celulares o al módulo independiente de radios.
 * Inventario de radios separado por serial, con sección propia de accesorios por modelo. La importación administrativa toma «Inventario Maestro» como estado actual y guarda por separado «Registro de Despachos»; las cantidades del campo Serial se clasifican como despachos de accesorios, sin serial de radio ni asociación ficticia. El historial no modifica existencias automáticamente.

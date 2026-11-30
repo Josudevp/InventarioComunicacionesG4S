@@ -4,6 +4,7 @@ import "@fortawesome/fontawesome-free/css/solid.css";
 import "choices.js/public/assets/styles/choices.min.css";
 import "./tailwind.css";
 import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.js";
+import { calculateAccessoryRecommendations } from "./services/accessory-recommendations.js";
 
         let activeApiRequests = 0;
         let processLoadingTimer = null;
@@ -231,6 +232,7 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
         let alertTimer = null;
         let catalogRequest = null;
         let catalogLoadedAt = 0;
+        let catalogRecommendationError = '';
         let dashboardRequest = null;
         let dashboardLoadedAt = 0;
         const loadedSections = new Map();
@@ -300,22 +302,29 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
         const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000;
 
         function renderDashboardChart(renderer, element, props) {
-            dashboardChartsModulePromise ||= import('./DashboardCharts.jsx');
-            void dashboardChartsModulePromise
-                .then(charts => {
-                    const render = charts[renderer];
-                    if (!render) throw new Error(`Renderizador de gráfica no reconocido: ${renderer}`);
-                    render(element, props);
-                })
-                .catch(error => {
-                    console.error('No se pudo cargar una gráfica del dashboard:', error);
-                    const feedback = document.getElementById(
-                        renderer === 'renderSupplierLeadChart' ? 'supplier-lead-feedback' : 'dashboard-feedback'
-                    );
-                    feedback.textContent = `No se pudieron cargar las gráficas: ${error.message}`;
-                    feedback.hidden = false;
-                    feedback.classList.add('is-error');
-                });
+            const loadChart = () => {
+                dashboardChartsModulePromise ||= import('./DashboardCharts.jsx');
+                void dashboardChartsModulePromise
+                    .then(charts => {
+                        const render = charts[renderer];
+                        if (!render) throw new Error(`Renderizador de gráfica no reconocido: ${renderer}`);
+                        render(element, props);
+                    })
+                    .catch(error => {
+                        console.error('No se pudo cargar una gráfica del dashboard:', error);
+                        const feedback = document.getElementById(
+                            renderer === 'renderSupplierLeadChart' ? 'supplier-lead-feedback' : 'dashboard-feedback'
+                        );
+                        feedback.textContent = `No se pudieron cargar las gráficas: ${error.message}`;
+                        feedback.hidden = false;
+                        feedback.classList.add('is-error');
+                    });
+            };
+            if (typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(loadChart, { timeout: 1000 });
+            } else {
+                window.requestAnimationFrame(() => window.setTimeout(loadChart, 0));
+            }
         }
 
         function resetInactivityTimer() {
@@ -648,7 +657,6 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                     `Se recuperaron ${pendingEquipmentBatch.length} celulares pendientes del lote anterior.`;
             }
             if (!requestDraft.length) window.agregarLineaSolicitud();
-            window.cargarCatalogo();
             window.cargarDashboard();
         }
 
@@ -1048,7 +1056,8 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                 catalogLoadedAt = 0;
                 invalidateApiCache();
             }
-            if (catalogLoadedAt) return Promise.resolve();
+            const equipmentIsFresh = loadedSections.has('equipos') && !catalogRecommendationError;
+            if (catalogLoadedAt && equipmentIsFresh && !force) return Promise.resolve();
             if (!sessionStorage.getItem("g4sSessionToken")) {
                 window.mostrarAlerta("La sesión anterior caducó. Inicia sesión nuevamente.", "error");
                 window.cerrarSesion();
@@ -1056,11 +1065,26 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             }
                 const syncButton = document.getElementById('btn-sync-catalog');
                 if (syncButton) syncButton.disabled = true;
+                const equipmentRequest = equipmentIsFresh && !force
+                    ? Promise.resolve()
+                    : apiRequest({ action: 'obtener_equipos' }).then(async response => {
+                        const result = await response.json();
+                        if (result.status !== 'success') {
+                            throw new Error(result.message || 'No se pudo consultar la disponibilidad de celulares');
+                        }
+                        equipmentRows = Array.isArray(result.data) ? result.data : [];
+                        loadedSections.set('equipos', Date.now());
+                        catalogRecommendationError = '';
+                    }).catch(error => {
+                        console.error('Error al consultar celulares para recomendar accesorios:', error);
+                        catalogRecommendationError = error.message || 'No se pudo consultar la disponibilidad de celulares';
+                    });
                 catalogRequest = apiRequest({ action: "obtener_catalogo" })
-            .then(res => res.json()).then(data => {
+            .then(res => res.json()).then(async data => {
                 if(data.status === "success") {
                     if (data.permissions) canManageCatalog = Boolean(data.permissions.canManageCatalog);
                     if (data.permissions) canReconcileInventory = Boolean(data.permissions.canReconcileInventory);
+                    await equipmentRequest;
                     window.actualizarPermisosCatalogo();
                     catalogoActual = Array.isArray(data.data) ? data.data : [];
                     catalogLoadedAt = Date.now();
@@ -1143,11 +1167,6 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             ], 'value', 'label', true);
             window.renderizarDistribucion();
         }
-
-        window.compatibilityNote = function(idArticulo) {
-            const id = String(idArticulo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-            return ['G14', 'G22', 'G24'].includes(id) ? ' · Vidrio compatible G14/G22/G24' : '';
-        };
 
         window.stockStatus = function(item) {
             const stock = Number(item.stockActual) || 0;
@@ -1244,6 +1263,13 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             const body = document.getElementById('catalog-table-body');
             const filter = document.getElementById('catalog-filter').value.trim().toLowerCase();
             const statusFilter = document.getElementById('catalog-stock-filter').value;
+            const recommendations = catalogRecommendationError
+                ? new Map()
+                : calculateAccessoryRecommendations(catalogoActual, equipmentRows);
+            const recommendationNote = document.getElementById('catalog-recommendation-note');
+            recommendationNote.textContent = catalogRecommendationError
+                ? `No se pudo calcular la compra recomendada: ${catalogRecommendationError}. Sincroniza el inventario e inténtalo de nuevo.`
+                : '';
             const items = catalogoActual.filter(item => {
                 const status = window.stockStatus(item);
                 const text = `${item.idArticulo || ''} ${item.descripcion || ''}`.toLowerCase();
@@ -1253,17 +1279,21 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                 return stockDifference || String(first.descripcion || '').localeCompare(String(second.descripcion || ''), 'es');
             });
             if (!items.length) {
-                body.innerHTML = '<tr><td colspan="9">No hay artículos que coincidan con el filtro.</td></tr>';
+                body.innerHTML = '<tr><td colspan="10">No hay artículos que coincidan con el filtro.</td></tr>';
                 return;
             }
             body.innerHTML = items.map(item => {
                 const status = window.stockStatus(item);
-                const compatibility = window.compatibilityNote(item.idArticulo);
+                const recommendation = recommendations.get(String(item.idArticulo || ''));
+                const recommendationCell = recommendation
+                    ? `<strong>${recommendation.unitsToAdd} unidades</strong>`
+                    : '—';
                 return `<tr>
                     <td><div class="catalog-image-wrap"><button type="button" class="catalog-image-button" onclick="window.verImagenArticulo('${window.escapeHtml(item.idArticulo)}')" aria-label="Ver imagen ampliada"><img class="catalog-photo" src="${window.accessoryImageCandidates(item.idArticulo)[0]}" data-article-id="${window.escapeHtml(item.idArticulo)}" data-candidate-index="0" alt="Imagen de ${window.escapeHtml(item.descripcion || item.idArticulo)}" onerror="window.fallbackAccessoryImage(this)"><span class="catalog-image-placeholder" hidden aria-label="Sin imagen">📷</span></button></div></td>
                     <td><strong>${window.escapeHtml(item.idArticulo)}</strong></td>
-                    <td>${window.escapeHtml(item.descripcion || 'Sin descripción')}${compatibility ? `<div class="helper-text">${window.escapeHtml(compatibility.replace(' · ', ''))}</div>` : ''}</td>
+                    <td>${window.escapeHtml(item.descripcion || 'Sin descripción')}</td>
                     <td>${Number(item.stockActual) || 0}</td>
+                    <td>${recommendationCell}</td>
                     <td>${Number(item.costoUnitario) > 0 ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(item.costoUnitario)) : 'Sin costo'}</td>
                     <td>${Number(item.stockMinimo) || 0}</td>
                     <td><span class="${status.className}">${status.label}</span></td>
@@ -2385,7 +2415,10 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             const feedback = document.getElementById('dashboard-feedback');
             feedback.hidden = true;
             feedback.textContent = '';
-            dashboardRequest = apiRequest({ action: 'obtener_dashboard' })
+            dashboardRequest = apiRequest({
+                action: 'obtener_dashboard',
+                incluirMetricasCelulares: false
+            })
                 .then(response => response.json()).then(result => {
                     if (result.status !== 'success') throw new Error(result.message || 'No se pudieron cargar los indicadores');
                     const data = result.data || {};
@@ -4070,6 +4103,8 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                 if (result.status !== 'success') throw new Error(result.message || 'No se pudo consultar el inventario de celulares');
                 equipmentRows = Array.isArray(result.data) ? result.data : [];
                 loadedSections.set('equipos', Date.now());
+                catalogLoadedAt = 0;
+                catalogRecommendationError = '';
                 if (Array.isArray(result.estados)) equipmentStatusOptions.splice(0, equipmentStatusOptions.length, ...result.estados);
                 pruneEquipmentFilters(0);
                 window.renderizarEquipos();
@@ -4077,6 +4112,8 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                 feedback.textContent = '';
                 feedback.classList.remove('is-error');
             } catch (error) {
+                catalogLoadedAt = 0;
+                catalogRecommendationError = error.message || 'No se pudo consultar la disponibilidad de celulares';
                 body.innerHTML = `<tr><td colspan="7">${window.escapeHtml(error.message)}</td></tr>`;
                 document.getElementById('equipment-result-count').textContent = 'No se pudo cargar el inventario';
             }
@@ -4300,7 +4337,7 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                     console.error('No se pudo descargar el Excel del lote CAP:', error);
                     feedback.textContent += ` No se pudo descargar el Excel: ${error.message}`;
                 }
-                window.cargarEquipos();
+                window.cargarEquipos(true);
             } catch (error) {
                 feedback.textContent = error.message;
                 feedback.classList.add('is-error');
@@ -4345,7 +4382,7 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
                     console.error('No se pudo descargar el Excel del lote de reparación:', error);
                     feedback.textContent += ` No se pudo descargar el Excel: ${error.message}`;
                 }
-                await Promise.all([window.cargarEquipos(), window.cargarCapMovil()]);
+                await Promise.all([window.cargarEquipos(true), window.cargarCapMovil()]);
             } catch (error) {
                 feedback.textContent = error.message;
                 feedback.classList.add('is-error');
@@ -4399,7 +4436,7 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
         document.getElementById('equipment-status-filter').addEventListener('change', window.renderizarEquipos);
         document.getElementById('btn-equipment-refresh').addEventListener('click', () => {
             invalidateApiCache();
-            window.cargarEquipos();
+            window.cargarEquipos(true);
         });
         document.getElementById('equipment-table-body').addEventListener('change', event => {
             const checkbox = event.target.closest('[data-equipment-select]');
@@ -4584,7 +4621,7 @@ import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.
             });
             tabElement.classList.add('active');
             if (tabName === 'dashboard') window.cargarDashboard();
-            if (tabName === 'catalogo') window.cargarCatalogo();
+            if (['registro', 'solicitudes', 'catalogo'].includes(tabName)) window.cargarCatalogo();
             if (tabName === 'equipos') window.cargarEquipos();
             if (tabName === 'capmovil') window.cargarCapMovil();
             if (tabName === 'solicitudes') window.cargarSolicitudes();

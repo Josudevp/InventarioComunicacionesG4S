@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbyfM2o4X61l3BllYGiEJizaOgl5cRSOeZijiBYO7yRaPqdHQvZmE-HdG7xkwhjVvQkJ/exec';
+const API_URL = import.meta.env.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbwXSaQFri6K5soeTgiVv2cAPPuAys8D56-N1gVW8Eiuna3WbL5iR91z6PUeppX3OkTR/exec';
 const READ_ACTIONS = new Set([
   'obtener_dashboard',
   'obtener_catalogo',
