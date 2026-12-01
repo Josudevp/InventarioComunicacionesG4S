@@ -3872,13 +3872,28 @@ function sincronizarUbicacionesEquipos_(equipmentSheet) {
     }
   });
   var rows = equipmentSheet.getDataRange().getValues();
+  var updateStart = -1;
+  var updateValues = [];
+  var flushUpdates = function() {
+    if (updateStart < 0) return;
+    equipmentSheet.getRange(updateStart, 11, updateValues.length, 1)
+      .setValues(updateValues.map(function(value) { return [value]; }));
+    updateStart = -1;
+    updateValues = [];
+  };
   for (var equipmentRow = 1; equipmentRow < rows.length; equipmentRow++) {
     var equipmentImei = String(rows[equipmentRow][9] || "").replace(/\D/g, "");
-    if (!equipmentImei || !Object.prototype.hasOwnProperty.call(locations, equipmentImei)) continue;
-    if (clean_(rows[equipmentRow][10], 200) !== locations[equipmentImei]) {
-      equipmentSheet.getRange(equipmentRow + 1, 11).setValue(locations[equipmentImei]);
+    var location = equipmentImei && Object.prototype.hasOwnProperty.call(locations, equipmentImei)
+      ? locations[equipmentImei]
+      : null;
+    if (location === null || clean_(rows[equipmentRow][10], 200) === location) {
+      flushUpdates();
+      continue;
     }
+    if (updateStart < 0) updateStart = equipmentRow + 1;
+    updateValues.push(location);
   }
+  flushUpdates();
 }
 
 function searchEquipmentMaster_(data) {

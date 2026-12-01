@@ -1799,23 +1799,41 @@ test('CAP equipment beyond 20 days is flagged while disposition remains outside 
   assert.equal(spreadsheet.getSheetByName(context.CONFIG.equipmentArchiveSheet).getLastRow(), 1);
 });
 
-test('equipment list refreshes SAM location from the current master row', () => {
+test('equipment list batches refreshed SAM locations from the current master rows', () => {
   const { context, spreadsheet } = createRuntime();
   const equipment = context.equipmentSheet_();
-  equipment.getRange(2, 1, 1, context.CONFIG.equipmentHeaders.length).setValues([[
-    'phone-location-1', '2026-10-23', 'MOTO G23', '', 'BUEN ESTADO', 'Bodega Comunicaciones',
-    'operador', new Date(), 'operador', '354696572315130', 'UBICACIÓN ANTERIOR'
-  ]]);
-  const master = spreadsheet.insertSheet('Equipos respaldo 20261030_140357');
-  master.getRange(1, 1, 2, 4).setValues([
-    ['Modelo', 'IMEI_ICCID', 'ubicacion', 'Estado'],
-    ['MOTO G23', '354696572315130', 'NUEVA UBICACION', 'Activo']
+  equipment.getRange(2, 1, 2, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-location-1', '2026-10-23', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible',
+      'operador', new Date(), 'operador', '354696572315130', 'UBICACIÓN ANTERIOR'],
+    ['phone-location-2', '2026-10-23', 'MOTO G24', '', 'BUEN ESTADO', 'Disponible',
+      'operador', new Date(), 'operador', '354696572315131', 'OTRA UBICACIÓN ANTERIOR']
   ]);
+  const master = spreadsheet.insertSheet('Equipos respaldo 20261030_140357');
+  master.getRange(1, 1, 3, 4).setValues([
+    ['Modelo', 'IMEI_ICCID', 'ubicacion', 'Estado'],
+    ['MOTO G23', '354696572315130', 'NUEVA UBICACION', 'Activo'],
+    ['MOTO G24', '354696572315131', 'OTRA NUEVA UBICACION', 'Activo']
+  ]);
+  let locationWriteCalls = 0;
+  const getRange = equipment.getRange.bind(equipment);
+  equipment.getRange = (...args) => {
+    const range = getRange(...args);
+    if (args[1] === 11) {
+      const setValues = range.setValues.bind(range);
+      range.setValues = values => {
+        locationWriteCalls++;
+        return setValues(values);
+      };
+    }
+    return range;
+  };
 
   const result = response(context.getEquipment_({ usuario: 'operador', rol: 'usuario' }));
 
-  assert.equal(result.data[0].ubicacionSam, 'NUEVA UBICACION');
+  assert.deepEqual(result.data.map(item => item.ubicacionSam), ['OTRA NUEVA UBICACION', 'NUEVA UBICACION']);
   assert.equal(equipment.getRange(2, 11).getValue(), 'NUEVA UBICACION');
+  assert.equal(equipment.getRange(3, 11).getValue(), 'OTRA NUEVA UBICACION');
+  assert.equal(locationWriteCalls, 1);
 });
 
 test('local SAM master sheet is used without external spreadsheet synchronization', () => {
