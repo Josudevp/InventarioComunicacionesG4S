@@ -156,6 +156,7 @@ function doPost(e) {
     if (action === "login") return login_(data);
 
     var session = requireSession_(data);
+    if (action === "cerrar_sesion") return logout_(data);
     if (action === "cambiar_clave") return changePassword_(data, session);
     if (action === "obtener_catalogo") return getCatalog_(session);
     if (action === "obtener_movimientos") return getMovements_(data, session);
@@ -242,7 +243,11 @@ function login_(data) {
     }
 
     var token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, "");
-    var session = { usuario: String(matched[0]).trim(), rol: String(matched[2] || "usuario").trim() };
+    var session = {
+      usuario: String(matched[0]).trim(),
+      rol: String(matched[2] || "usuario").trim(),
+      sessionVersion: userSessionVersion_(matched[0])
+    };
     CacheService.getScriptCache().put(sessionKey_(token), JSON.stringify(session), CONFIG.sessionTtlSeconds);
     return json_({ status: "success", usuario: session.usuario, token: token, permissions: permissions_(session) });
   } finally {
@@ -253,10 +258,42 @@ function login_(data) {
 function requireSession_(data) {
   var token = clean_(data.token, 200);
   if (!token) throw new Error("Sesion requerida");
-  var raw = CacheService.getScriptCache().get(sessionKey_(token));
+  var cache = CacheService.getScriptCache();
+  var raw = cache.get(sessionKey_(token));
   if (!raw) throw new Error("Sesion expirada");
+  var session = JSON.parse(raw);
+  if (String(session.sessionVersion || "0") !== userSessionVersion_(session.usuario)) {
+    cache.remove(sessionKey_(token));
+    throw new Error("Sesion revocada");
+  }
   CacheService.getScriptCache().put(sessionKey_(token), raw, CONFIG.sessionTtlSeconds);
-  return JSON.parse(raw);
+  return session;
+}
+
+function logout_(data) {
+  CacheService.getScriptCache().remove(sessionKey_(clean_(data.token, 200)));
+  return json_({ status: "success" });
+}
+
+function migrarClavesLegadasAHash() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var users = SpreadsheetApp.openById(ID_BOVEDA_USUARIOS).getSheets()[CONFIG.usersSheetIndex];
+    var rows = users.getDataRange().getValues();
+    var migrated = 0;
+    for (var i = 1; i < rows.length; i++) {
+      var stored = String(rows[i][1] || "");
+      if (!stored) continue;
+      if (isPasswordHash_(stored)) continue;
+      users.getRange(i + 1, 2).setValue(hashPassword_(stored));
+      migrated++;
+    }
+    console.log("Contraseñas migradas a hash: " + migrated);
+    return migrated;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function changePassword_(data, session) {
@@ -267,18 +304,26 @@ function changePassword_(data, session) {
   var newPassword = String(data.claveNueva || "");
   if (newPassword.length < 8) throw new Error("La nueva clave debe tener al menos 8 caracteres");
 
-  var users = SpreadsheetApp.openById(ID_BOVEDA_USUARIOS).getSheets()[CONFIG.usersSheetIndex];
-  ensureUserSecurityColumns_(users);
-  var rows = users.getDataRange().getValues();
-  for (var i = 1; i < rows.length; i++) {
-    if (String(rows[i][0]).trim().toLowerCase() === session.usuario.toLowerCase() &&
-        verifyPassword_(oldPassword, String(rows[i][1] || ""))) {
-      users.getRange(i + 1, 2).setValue(hashPassword_(newPassword));
-      users.getRange(i + 1, CONFIG.userFailedAttemptsColumn, 1, 2).setValues([[0, ""]]);
-      return json_({ status: "success" });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var users = SpreadsheetApp.openById(ID_BOVEDA_USUARIOS).getSheets()[CONFIG.usersSheetIndex];
+    ensureUserSecurityColumns_(users);
+    var rows = users.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]).trim().toLowerCase() === session.usuario.toLowerCase() &&
+          verifyPassword_(oldPassword, String(rows[i][1] || ""))) {
+        revokeUserSessions_(session.usuario);
+        users.getRange(i + 1, 2).setValue(hashPassword_(newPassword));
+        users.getRange(i + 1, CONFIG.userFailedAttemptsColumn, 1, 2).setValues([[0, ""]]);
+        CacheService.getScriptCache().remove(sessionKey_(clean_(data.token, 200)));
+        return json_({ status: "success" });
+      }
     }
+    throw new Error("Usuario o contraseña actual incorrectos");
+  } finally {
+    lock.releaseLock();
   }
-  throw new Error("Usuario o contraseña actual incorrectos");
 }
 
 function getCatalog_(session) {
@@ -1798,16 +1843,16 @@ function createRequest_(data, session) {
     }
     var requestId = Utilities.getUuid();
     var now = new Date();
-    var observations = clean_(data.observaciones, 500);
+    var observations = sheetText_(data.observaciones, 500);
     var requestType = clean_(data.tipoSolicitud, 30) || "Cliente";
     if (["Cliente", "Comunicaciones"].indexOf(requestType) < 0) throw new Error("Tipo de solicitud invalido");
     var multipleDistribution = requestType === "Cliente" && Boolean(data.distribucionMultiple);
     var sharedRegional = requestType === "Comunicaciones"
       ? "Comunicaciones"
-      : (multipleDistribution ? "" : clean_(data.regional, 100) || clean_(lines[0].regional, 100));
+      : (multipleDistribution ? "" : sheetText_(data.regional, 100) || sheetText_(lines[0].regional, 100));
     var sharedRecipient = requestType === "Comunicaciones"
       ? "Comunicaciones"
-      : (multipleDistribution ? "" : clean_(data.entregadoA, 150) || clean_(lines[0].entregadoA || lines[0].usuario, 150));
+      : (multipleDistribution ? "" : sheetText_(data.entregadoA, 150) || sheetText_(lines[0].entregadoA || lines[0].usuario, 150));
     if (!multipleDistribution && (!sharedRegional || !sharedRecipient)) {
       throw new Error("La solicitud requiere una regional y una persona destinataria comunes");
     }
@@ -1815,9 +1860,9 @@ function createRequest_(data, session) {
       var id = clean_(line.idArticulo, 100);
       var item = catalog[id];
       var quantity = Number(line.cantidad);
-      var client = requestType === "Comunicaciones" ? "Comunicaciones" : clean_(line.cliente, 150);
-      var requestedRegional = clean_(line.regional, 100);
-      var requestedRecipient = clean_(line.entregadoA || line.usuario, 150);
+      var client = requestType === "Comunicaciones" ? "Comunicaciones" : sheetText_(line.cliente, 150);
+      var requestedRegional = sheetText_(line.regional, 100);
+      var requestedRecipient = sheetText_(line.entregadoA || line.usuario, 150);
       var lineRegional = multipleDistribution ? requestedRegional : sharedRegional;
       var lineRecipient = multipleDistribution ? requestedRecipient : sharedRecipient;
       if (!item || !item.active) throw new Error("Articulo inexistente o inactivo: " + id);
@@ -4574,6 +4619,11 @@ function clean_(value, max) {
   return String(value == null ? "" : value).trim().slice(0, max);
 }
 
+function sheetText_(value, max) {
+  var text = clean_(value, max);
+  return /^[=+\-@]/.test(text) ? "'" + text : text;
+}
+
 function number_(value) {
   var number = Number(value);
   return isFinite(number) ? number : 0;
@@ -4583,6 +4633,19 @@ function sessionKey_(token) {
   return "g4s_session_" + sha256_(token);
 }
 
+function userSessionVersion_(userName) {
+  var key = "g4s_session_version_" + sha256_(String(userName || "").trim().toLowerCase());
+  return PropertiesService.getScriptProperties().getProperty(key) || "0";
+}
+
+function revokeUserSessions_(userName) {
+  var key = "g4s_session_version_" + sha256_(String(userName || "").trim().toLowerCase());
+  var properties = PropertiesService.getScriptProperties();
+  var version = Number(properties.getProperty(key) || "0");
+  if (!isFinite(version) || version < 0) throw new Error("Version de sesion invalida");
+  properties.setProperty(key, String(version + 1));
+}
+
 function sha256_(value) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, value, Utilities.Charset.UTF_8)
     .map(function(byte) { return ("0" + (byte < 0 ? byte + 256 : byte).toString(16)).slice(-2); })
@@ -4590,7 +4653,7 @@ function sha256_(value) {
 }
 
 function isPasswordHash_(value) {
-  return String(value || "").indexOf("v1$") === 0 && String(value).split("$").length === 3;
+  return /^v1\$[a-f0-9]{32}\$[a-f0-9]{64}$/i.test(String(value || ""));
 }
 
 function hashPassword_(password) {
@@ -4607,11 +4670,16 @@ function passwordDigest_(password, salt) {
 }
 
 function verifyPassword_(password, stored) {
-  if (isPasswordHash_(stored)) {
-    var parts = stored.split("$");
-    return passwordDigest_(password, parts[1]) === parts[2];
+  if (!isPasswordHash_(stored)) return false;
+  var parts = stored.split("$");
+  var actual = passwordDigest_(password, parts[1]);
+  var expected = parts[2].toLowerCase();
+  if (actual.length !== expected.length) return false;
+  var difference = 0;
+  for (var i = 0; i < actual.length; i++) {
+    difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
   }
-  return stored !== "" && stored === password;
+  return difference === 0;
 }
 
 function recordFailedLogin_(users, rowNumber, row) {

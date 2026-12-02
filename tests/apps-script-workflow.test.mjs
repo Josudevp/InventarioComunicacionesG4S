@@ -209,7 +209,8 @@ function createRuntime() {
         put(key, value, ttl) {
           sessionEntries.set(key, value);
           cacheWrites.push({ key, value, ttl });
-        }
+        },
+        remove: key => sessionEntries.delete(key)
       })
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
@@ -229,7 +230,7 @@ function createRuntime() {
       }
     },
     Utilities: {
-      getUuid: () => `test-id-${++uuid}`,
+      getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       Charset: { UTF_8: 'UTF-8' },
       computeDigest: (_algorithm, value) => {
@@ -286,6 +287,43 @@ function stockFor(spreadsheet, sku) {
   const row = inventory.rows.findIndex(values => values[0] === sku) + 1;
   return inventory.getRange(row, 7).getValue();
 }
+
+test('password verification rejects plaintext and checks salted hashes', () => {
+  const { context } = createRuntime();
+  assert.equal(context.verifyPassword_('legacy-password', 'legacy-password'), false);
+
+  const stored = context.hashPassword_('current-password');
+  assert.equal(context.verifyPassword_('current-password', stored), true);
+  assert.equal(context.verifyPassword_('incorrect-password', stored), false);
+});
+
+test('legacy user passwords can be migrated before plaintext authentication is removed', () => {
+  const { context, spreadsheet } = createRuntime();
+  const modernHash = context.hashPassword_('existing-hash-password');
+  const users = new Sheet('Usuarios', [
+    ['Usuario', 'Clave', 'Rol', 'Activo'],
+    ['legacy-user', 'legacy-password', 'usuario', true],
+    ['hashed-user', modernHash, 'usuario', true]
+  ]);
+  users.spreadsheet = spreadsheet;
+  spreadsheet.sheets = new Map([['Usuarios', users], ...spreadsheet.sheets]);
+
+  assert.equal(context.migrarClavesLegadasAHash(), 1);
+  assert.notEqual(users.rows[1][1], 'legacy-password');
+  assert.equal(context.verifyPassword_('legacy-password', users.rows[1][1]), true);
+  assert.equal(users.rows[2][1], modernHash);
+});
+
+test('revoking a user session version rejects their previously issued token', () => {
+  const { context, sessionEntries } = createRuntime();
+  const token = 'session-token';
+  const key = context.sessionKey_(token);
+  sessionEntries.set(key, JSON.stringify({ usuario: 'operador', rol: 'usuario', sessionVersion: '0' }));
+
+  context.revokeUserSessions_('OPERADOR');
+  assert.throws(() => context.requireSession_({ token }), /Sesion revocada/);
+  assert.equal(sessionEntries.has(key), false);
+});
 
 test('authenticated activity renews the server-side session lifetime', () => {
   const { context, sessionEntries, cacheWrites } = createRuntime();
@@ -781,6 +819,29 @@ test('request receipt adds stock and delivery removes it exactly once', () => {
   assert.throws(() => context.updateRequestStatus_({ ...request, estado: 'Solicitada' }, session));
   context.updateAccessory_({ idArticulo: 'CARG-USB', costoUnitario: 30000 }, {
     usuario: 'catalog-editor', rol: 'usuario'
+  });
+
+  test('new request text is stored literally when it has formula prefixes', () => {
+    const { context, spreadsheet } = createRuntime();
+    const session = { usuario: 'solicitante', rol: 'usuario' };
+    context.createRequest_({
+      regional: '=IMPORTXML("https://example.invalid","//x")',
+      entregadoA: '=1+1',
+      observaciones: '@SUM(1,1)',
+      items: [{
+        idArticulo: 'CARG-USB',
+        cantidad: 1,
+        cliente: '+1+1',
+        regional: '=IMPORTXML("https://example.invalid","//x")',
+        entregadoA: '=1+1'
+      }]
+    }, session);
+
+    const stored = spreadsheet.getSheetByName('Solicitudes accesorios').rows[1];
+    assert.equal(stored[3], "'+1+1");
+    assert.equal(stored[4], "'=IMPORTXML(\"https://example.invalid\",\"//x\")");
+    assert.equal(stored[5], "'=1+1");
+    assert.equal(stored[16], "'@SUM(1,1)");
   });
 
   const catalog = response(context.getCatalog_(session));

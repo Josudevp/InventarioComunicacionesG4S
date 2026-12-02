@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbwgmikFmksKrs619bdcSy81rfe4m17LVWJPKqfNeeejTIJCEte4arTsKKwkmPfCSQQp/exec';
+const API_URL = import.meta.env.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbykU7XU0Flobw-HXrQgTTe_W_mBaCusIk6AVi7sGp0a30YqK9rM6-fJgwNwFQkt5QMs/exec';
 const READ_ACTIONS = new Set([
   'obtener_dashboard',
   'obtener_catalogo',
@@ -30,8 +30,8 @@ export function invalidateApiCache() {
   pendingRequests.clear();
 }
 
-function cacheKey(payload, authenticated) {
-  return JSON.stringify([authenticated, payload]);
+function cacheKey(payload, authenticated, token) {
+  return JSON.stringify([authenticated, token || null, payload]);
 }
 
 export function apiRequest(payload, { authenticated = true, cache = true, timeoutMs = 180000 } = {}) {
@@ -42,7 +42,8 @@ export function apiRequest(payload, { authenticated = true, cache = true, timeou
     window.invalidateLoadingCaches();
     }
   }
-  const key = cacheKey(payload, authenticated);
+  const requestPayload = authenticated ? apiPayload(payload) : payload;
+  const key = cacheKey(payload, authenticated, requestPayload.token);
   if (isRead && cache) {
     const cached = responseCache.get(key);
     if (cached && Date.now() - cached.createdAt < RESPONSE_CACHE_TTL_MS) {
@@ -60,7 +61,7 @@ export function apiRequest(payload, { authenticated = true, cache = true, timeou
   const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   const request = fetch(API_URL, {
     method: 'POST',
-    body: JSON.stringify(authenticated ? apiPayload(payload) : payload),
+    body: JSON.stringify(requestPayload),
     headers: apiHeaders(),
     ...(controller ? { signal: controller.signal } : {})
   }).finally(() => {

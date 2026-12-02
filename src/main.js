@@ -502,6 +502,7 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
 
         // REDIRECCION AUTOMÁTICA EN ERROR CORS
         window.iniciarSesion = function() {
+            invalidateApiCache();
             let user = document.getElementById('login-user').value.trim();
             let pass = document.getElementById('login-pass').value.trim();
             if(!user || !pass) { window.mostrarAlerta("Completa usuario y contraseña", "error"); return; }
@@ -586,6 +587,9 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
                 if(data.status === "success") {
                     window.mostrarAlerta("✅ Contraseña actualizada correctamente", "success");
                     document.getElementById('cp-user').value = ""; document.getElementById('cp-old').value = ""; document.getElementById('cp-new').value = "";
+                    sessionStorage.removeItem("g4sLoggedUser");
+                    sessionStorage.removeItem("g4sSessionToken");
+                    invalidateApiCache();
                     setTimeout(window.volverLogin, 1500);
                 } else {
                     window.mostrarAlerta("❌ " + data.message, "error");
@@ -600,6 +604,13 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
         window.cerrarSesion = function() {
             clearTimeout(inactivityTimer);
             inactivityTimer = null;
+            if (sessionStorage.getItem("g4sSessionToken")) {
+                apiRequest({ action: "cerrar_sesion" }).catch(error => {
+                    console.error("No se pudo revocar la sesión en el servidor:", error);
+                    window.mostrarAlerta("La sesión se cerró localmente, pero no se pudo revocar en el servidor.", "error");
+                });
+            }
+            invalidateApiCache();
             sessionStorage.removeItem("g4sLoggedUser");
             sessionStorage.removeItem("g4sSessionToken");
             sessionStorage.removeItem("g4sActiveModule");

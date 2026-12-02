@@ -1,38 +1,26 @@
 # Revisión de seguridad
 
 **Fecha:** 2026-12-02
-**Alcance:** `src/services/api.js` y componentes relacionados de frontend y Google Apps Script. Revisión estática; no se ejecutaron pruebas de explotación.
+**Alcance:** Cliente `src/services/api.js` y `src/main.js`, almacenamiento en Google Sheets y autenticación en `apps-script/Code.gs`. Revisión estática; no se accedió a las cuentas o despliegues reales ni se realizaron pruebas de explotación.
 
-## Resumen
+## Hallazgos y estado
 
-Se identificaron dos hallazgos de severidad media. No se confirmó que sean explotables fuera de las condiciones descritas; la configuración efectiva del despliegue y de la hoja de cálculo no está disponible en el repositorio.
+| # | Severidad | Hallazgo | Estado |
+|---|---|---|---|
+| 1 | 🟡 MEDIA | La caché del navegador podía reutilizar analítica de una cuenta autenticada por otra cuenta en la misma pestaña. | Corregido: la identidad de sesión forma parte de la clave en memoria y la caché se invalida al cerrar sesión y antes de iniciar sesión. |
+| 2 | 🟡 MEDIA | Campos de texto de solicitudes podían interpretarse como fórmulas al escribirse en Sheets. | Corregido: valores nuevos de cliente, regional, destinatario y observaciones neutralizan prefijos de fórmula. |
+| 3 | 🟡 MEDIA | Contraseñas heredadas podían seguir guardadas en texto claro y el login las aceptaba. | Código corregido: se añadió `migrarClavesLegadasAHash` y la verificación rechaza contraseñas que no estén hasheadas. **La migración de la hoja real debe ejecutarse manualmente antes de desplegar esta versión.** |
+| 4 | 🟡 MEDIA | Logout y cambio de contraseña no revocaban tokens del lado servidor. | Corregido: el logout elimina el token de caché y el cambio de contraseña incrementa una versión por usuario que invalida todas sus sesiones existentes. |
+| 5 | 🟡 MEDIA | Las claves usan un algoritmo casero de 10.000 rondas de SHA-256, menos adecuado que un KDF estándar resistente a ataques offline. | Pendiente: conviene migrar autenticación a un proveedor de identidad o a un KDF estándar mantenido, con un plan de transición compatible con los hashes existentes. |
 
-| # | Severidad | Archivo | Líneas | Hallazgo | Confianza |
-|---|---|---|---|---|---|
-| 1 | 🟡 MEDIA | `src/services/api.js` | 33-35, 45-53, 70-78 | La caché y las solicitudes pendientes no están aisladas por identidad de usuario y sobreviven al cierre de sesión; una cuenta posterior en el mismo navegador puede recibir una respuesta autenticada de otra cuenta. | 9/10 |
-| 2 | 🟡 MEDIA | `apps-script/Code.gs` | 1808-1810, 1831-1835 | Datos de destinatario controlados por el usuario se escriben en Google Sheets sin neutralizar prefijos de fórmula. | 8/10 |
+## Base de datos y autenticación
 
-## Detalles
+- Los usuarios y otros datos se guardan en Google Sheets. La autorización del archivo, sus permisos compartidos, el modo efectivo del despliegue de Apps Script y el cifrado configurado por Google no son verificables desde este repositorio. Limita el acceso a la hoja de usuarios y a las hojas operativas a las cuentas estrictamente necesarias.
+- Las contraseñas heredadas se migran con el hash `v1` actualmente soportado. Antes de actualizar el despliegue de Apps Script, abre el proyecto en el editor, ejecuta `migrarClavesLegadasAHash` con la cuenta autorizada y verifica el registro de ejecución. La función es idempotente; revisa que termine correctamente antes de publicar el código nuevo, que ya no permite autenticación en texto claro.
+- Las sesiones siguen almacenándose en `CacheService` con expiración deslizante. El cierre de sesión elimina el token; el cambio de contraseña invalida sesiones por versión. Si el cliente no logra comunicarse al cerrar sesión, se informa que la revocación del servidor no pudo confirmarse.
+- El token permanece en `sessionStorage`, por lo que un XSS en el mismo origen podría leerlo. No se identificó un XSS confirmado durante esta revisión; usar cookies `HttpOnly` requeriría rediseñar el flujo de autenticación y el despliegue.
+- No se pudieron confirmar filas heredadas en texto claro ni permisos reales de la base de datos. No se inspeccionó información de cuentas.
 
-### 1. Respuestas autenticadas compartidas entre sesiones
+## Verificación
 
-**Evidencia:** La clave de caché se construye a partir del indicador `authenticated` y del payload, no de la identidad autenticada. Las entradas y solicitudes en curso pueden reutilizarse durante la ventana de caché. El cierre de sesión en `src/main.js` elimina los datos de sesión, pero no invalida esta caché.
-
-**Impacto:** Si un administrador solicita analítica y cierra sesión, otra cuenta que solicite el mismo recurso en el mismo navegador durante la vigencia de la caché podría recibir esa respuesta. El backend limita a administradores campos de cobertura, reposición y costo estimado, por lo que la reutilización podría eludir esa separación entre cuentas.
-
-**Recomendación:** Aislar caché y solicitudes pendientes por sesión/identidad sin guardar tokens en claves persistentes, e invalidarlas al cerrar sesión y al cambiar de cuenta. Evitar compartir respuestas autenticadas entre identidades.
-
-### 2. Inyección de fórmulas en valores guardados en Sheets
-
-**Evidencia:** El backend limpia la longitud y el formato de los valores de destinatario, pero los valores resultantes se incorporan a filas escritas con `setValues`. No se fuerza que los campos de texto no confiables se almacenen como texto literal.
-
-**Impacto:** Un usuario autenticado que pueda enviar esos campos puede hacer que una celda destinada a texto se interprete como fórmula. El efecto concreto depende de los permisos de ejecución y de la configuración de la hoja; no se comprobó una extracción externa ni se ejecutaron fórmulas.
-
-**Recomendación:** Neutralizar prefijos de fórmula o escribir los campos no confiables explícitamente como texto literal antes de guardarlos en Sheets. Aplicar la protección centralmente a todos los valores controlados por usuarios que se escriben en celdas.
-
-## Evaluación de arquitectura y límites
-
-- El servicio realiza solicitudes POST a una API y mantiene caché/resolución de solicitudes pendientes en el cliente. La separación por identidad debe mantenerse tanto en la caché como en las solicitudes en curso.
-- La autorización de ciertos campos de analítica se realiza en Google Apps Script; la respuesta se considera sensible y no debe reutilizarse entre cuentas en el navegador.
-- El repositorio no permite verificar la configuración efectiva de despliegue de Apps Script, sus permisos de acceso/ejecución, propiedades del script, CORS publicado, encabezados HTTP, permisos o fórmulas de la hoja, ni cifrado en reposo del proveedor.
-- No se identificaron otros hallazgos confirmables en el alcance revisado. Esta revisión estática no sustituye pruebas de configuración del despliegue ni una evaluación dinámica autorizada.
+Las pruebas (`npm test`) y el build (`npm run build`) pasaron. El build presenta una advertencia existente sobre el tamaño de algunos chunks. Los cambios del backend Apps Script requieren publicarse en el entorno de despliegue para surtir efecto; no se desplegaron desde esta sesión.
