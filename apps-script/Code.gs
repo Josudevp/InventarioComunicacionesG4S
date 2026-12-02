@@ -36,6 +36,8 @@ var CONFIG = {
   radioDispatchesSheet: "Historial despachos radios",
   radioHistorySheet: "Historial estados radios",
   radioAccessoryMovementsSheet: "Movimientos accesorios radios",
+  repairCostsSheet: "Costos reparacion por dano",
+  repairCostHeaders: ["Dano_Reparacion", "Costo_Unitario_COP", "Actualizado_Por", "Fecha_Actualizacion"],
   capDispositionSheet: "Lotes CAP disposición",
   capRepairSheet: "Lotes CAP reparación",
   equipmentHeaders: ["ID_Equipo", "Fecha_Recepcion", "Modelo", "Dato legado", "Dano_Reparacion", "Estado", "Registrado_Por", "Fecha_Actualizacion", "Actualizado_Por", "IMEI", "Ubicacion_SAM"],
@@ -167,6 +169,8 @@ function doPost(e) {
     if (action === "importar_historial_cap") return importCapHistory_(data, session);
     if (action === "limpiar_ciclos_cap_sin_imei") return cleanCapCyclesWithoutImei_(session);
     if (action === "obtener_analitica_inventario") return getInventoryInsights_(data, session);
+    if (action === "obtener_gastos_mensuales") return getMonthlyExpenses_(session);
+    if (action === "guardar_costo_reparacion") return saveRepairCost_(data, session);
     if (action === "obtener_solicitudes") return getRequests_(data, session);
     if (action === "obtener_equipos") return getEquipment_(session);
     if (action === "obtener_radios") return getRadios_(session);
@@ -1753,6 +1757,269 @@ function requestDeliveredQuantity_(row) {
     throw new Error("La solicitud contiene una cantidad entregada invalida");
   }
   return delivered;
+}
+
+function monthlyExpenseMonth_(value) {
+  var dateKey = monthlyExpenseDateKey_(value);
+  return dateKey ? dateKey.slice(0, 7) : "";
+}
+
+function monthlyExpenseDateKey_(value) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, Session.getScriptTimeZone(), "yyyy-MM-dd");
+  }
+  var text = clean_(value, 30);
+  var match = text.match(/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/);
+  if (match) return match[1] + "-" + match[2] + "-" + match[3];
+  return "";
+}
+
+function normalizedRepairReason_(value) {
+  return clean_(value, 500).toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function repairCostsSheet_() {
+  var spreadsheet = mainSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(CONFIG.repairCostsSheet);
+  if (!sheet) sheet = spreadsheet.insertSheet(CONFIG.repairCostsSheet);
+  if (!sheet.getLastRow()) {
+    sheet.getRange(1, 1, 1, CONFIG.repairCostHeaders.length).setValues([CONFIG.repairCostHeaders]);
+    return sheet;
+  }
+  var headers = sheet.getRange(1, 1, 1, CONFIG.repairCostHeaders.length).getValues()[0];
+  CONFIG.repairCostHeaders.forEach(function(header, index) {
+    if (String(headers[index] || "").trim() !== header) {
+      throw new Error("La hoja de costos de reparación tiene encabezados incompatibles");
+    }
+  });
+  return sheet;
+}
+
+function getMonthlyExpenses_(session) {
+  var repairCostRows = repairCostsSheet_().getDataRange().getValues();
+  var repairCosts = Object.create(null);
+  var repairCostByName = Object.create(null);
+  for (var costIndex = 1; costIndex < repairCostRows.length; costIndex++) {
+    var costName = clean_(repairCostRows[costIndex][0], 500);
+    var costKey = normalizedRepairReason_(costName);
+    if (!costKey) continue;
+    var cost = number_(repairCostRows[costIndex][1]);
+    repairCosts[costKey] = cost;
+    repairCostByName[costKey] = {
+      danoReparacion: costName,
+      costoUnitario: cost,
+      actualizadoPor: clean_(repairCostRows[costIndex][2], 100),
+      fechaActualizacion: repairCostRows[costIndex][3]
+    };
+  }
+
+  var months = Object.create(null);
+  var detail = Object.create(null);
+  var damageCounts = Object.create(null);
+  function getMonth(monthKey) {
+    if (!months[monthKey]) {
+      months[monthKey] = {
+        monthKey: monthKey,
+        reparaciones: 0,
+        accesorios: 0,
+        total: 0,
+        reparacionesUnidades: 0,
+        accesoriosUnidades: 0,
+        reparacionesSinCosto: 0,
+        accesoriosSinCosto: 0
+      };
+    }
+    return months[monthKey];
+  }
+  function addDetail(monthKey, category, reference, quantity, amount, missingCost, costSource) {
+    var key = [monthKey, category, reference].join("\u0000");
+    if (!detail[key]) {
+      detail[key] = {
+        periodo: monthKey,
+        categoria: category,
+        referencia: reference,
+        cantidad: 0,
+        valorTotal: 0,
+        lineasSinCosto: 0,
+        fuentesCosto: Object.create(null)
+      };
+    }
+    var item = detail[key];
+    item.cantidad += quantity;
+    item.valorTotal += amount;
+    if (missingCost) item.lineasSinCosto++;
+    if (costSource) item.fuentesCosto[costSource] = true;
+    return item;
+  }
+
+  var repairRows = capRepairSheet_().getDataRange().getValues();
+  var repairDispatchKeys = Object.create(null);
+  function recordRepairExpense(monthKey, reason) {
+    if (!monthKey) return;
+    var reasonKey = normalizedRepairReason_(reason);
+    var unitRepairCost = number_(repairCosts[reasonKey]);
+    var repairMonthData = getMonth(monthKey);
+    repairMonthData.reparacionesUnidades++;
+    if (unitRepairCost > 0) {
+      repairMonthData.reparaciones += unitRepairCost;
+      repairMonthData.total += unitRepairCost;
+    } else {
+      repairMonthData.reparacionesSinCosto++;
+    }
+    addDetail(monthKey, "reparacion", reason, 1, unitRepairCost, unitRepairCost <= 0, "tarifa_dano");
+    if (!damageCounts[reasonKey]) damageCounts[reasonKey] = { danoReparacion: reason, equiposEnviados: 0 };
+    damageCounts[reasonKey].equiposEnviados++;
+  }
+
+  for (var repairIndex = 1; repairIndex < repairRows.length; repairIndex++) {
+    var repairRow = repairRows[repairIndex];
+    var repairMonth = monthlyExpenseMonth_(repairRow[2]);
+    var repairReason = clean_(repairRow[11], 500) || "Daño no especificado";
+    if (!repairMonth) continue;
+    var equipmentId = clean_(repairRow[8], 100);
+    var createdDate = monthlyExpenseDateKey_(repairRow[1]);
+    if (equipmentId && createdDate) repairDispatchKeys[equipmentId + "|" + createdDate] = true;
+    recordRepairExpense(repairMonth, repairReason);
+  }
+  var equipmentHistoryRows = equipmentHistorySheet_().getDataRange().getValues();
+  for (var historyIndex = 1; historyIndex < equipmentHistoryRows.length; historyIndex++) {
+    var historyRow = equipmentHistoryRows[historyIndex];
+    if (canonicalEquipmentStatus_(historyRow[6]) !== "Enviados CAP") continue;
+    var historyDate = monthlyExpenseDateKey_(historyRow[1]);
+    var historyEquipmentId = clean_(historyRow[2], 100);
+    if (!historyDate || !historyEquipmentId || repairDispatchKeys[historyEquipmentId + "|" + historyDate]) continue;
+    recordRepairExpense(historyDate.slice(0, 7), clean_(historyRow[8], 500) || "Daño no especificado");
+  }
+
+  var catalogRows = inventorySheet_().getDataRange().getValues();
+  var catalogCosts = Object.create(null);
+  for (var catalogIndex = 1; catalogIndex < catalogRows.length; catalogIndex++) {
+    var sku = clean_(catalogRows[catalogIndex][0], 100);
+    if (sku) catalogCosts[sku] = number_(catalogRows[catalogIndex][CONFIG.inventoryCostColumn - 1]);
+  }
+
+  var requestRows = requestSheet_().getDataRange().getValues();
+  for (var requestIndex = 1; requestIndex < requestRows.length; requestIndex++) {
+    var requestRow = requestRows[requestIndex];
+    if (clean_(requestRow[9], 40) === "Anulada") continue;
+    var supplierMonth = monthlyExpenseMonth_(requestRow[11]);
+    if (!supplierMonth) continue;
+    var supplierQuantity = requestSupplierQuantity_(requestRow);
+    if (supplierQuantity <= 0) continue;
+    var itemSku = clean_(requestRow[6], 100);
+    var snapshotCost = number_(requestRow[19]);
+    var unitAccessoryCost = snapshotCost > 0 ? snapshotCost : number_(catalogCosts[itemSku]);
+    var accessoryName = clean_(requestRow[7], 200) || itemSku || "Accesorio sin referencia";
+    var accessoryMonthData = getMonth(supplierMonth);
+    accessoryMonthData.accesoriosUnidades += supplierQuantity;
+    if (unitAccessoryCost > 0) {
+      var accessoryAmount = supplierQuantity * unitAccessoryCost;
+      accessoryMonthData.accesorios += accessoryAmount;
+      accessoryMonthData.total += accessoryAmount;
+    } else {
+      accessoryMonthData.accesoriosSinCosto++;
+    }
+    addDetail(
+      supplierMonth,
+      "accesorio",
+      accessoryName,
+      supplierQuantity,
+      supplierQuantity * unitAccessoryCost,
+      unitAccessoryCost <= 0,
+      snapshotCost > 0 ? "snapshot_solicitud" : unitAccessoryCost > 0 ? "catalogo_actual" : ""
+    );
+  }
+
+  var monthData = Object.keys(months).sort().map(function(key) {
+    var month = months[key];
+    month.mes = month.monthKey;
+    month.reparaciones = Math.round(month.reparaciones * 100) / 100;
+    month.accesorios = Math.round(month.accesorios * 100) / 100;
+    month.total = Math.round(month.total * 100) / 100;
+    return month;
+  });
+  var detailData = Object.keys(detail).map(function(key) {
+    var item = detail[key];
+    var sources = Object.keys(item.fuentesCosto);
+    return {
+      periodo: item.periodo,
+      categoria: item.categoria,
+      referencia: item.referencia,
+      cantidad: item.cantidad,
+      valorTotal: Math.round(item.valorTotal * 100) / 100,
+      costoUnitarioPromedio: item.cantidad ? Math.round(item.valorTotal / item.cantidad * 100) / 100 : 0,
+      lineasSinCosto: item.lineasSinCosto,
+      fuenteCosto: sources.length === 1 ? sources[0] : sources.length ? "mixta" : ""
+    };
+  }).sort(function(first, second) {
+    return first.periodo.localeCompare(second.periodo) ||
+      first.categoria.localeCompare(second.categoria) ||
+      second.valorTotal - first.valorTotal;
+  });
+  var damageData = Object.keys(damageCounts).map(function(key) {
+    var configured = repairCostByName[key];
+    return {
+      danoReparacion: damageCounts[key].danoReparacion,
+      costoUnitario: configured ? configured.costoUnitario : 0,
+      equiposEnviados: damageCounts[key].equiposEnviados
+    };
+  });
+  Object.keys(repairCostByName).forEach(function(key) {
+    if (damageCounts[key]) return;
+    damageData.push({
+      danoReparacion: repairCostByName[key].danoReparacion,
+      costoUnitario: repairCostByName[key].costoUnitario,
+      equiposEnviados: 0
+    });
+  });
+  damageData.sort(function(first, second) {
+    return first.danoReparacion.localeCompare(second.danoReparacion);
+  });
+
+  return json_({
+    status: "success",
+    data: {
+      meses: monthData,
+      detalle: detailData,
+      costosReparacion: damageData,
+      permisos: { puedeEditarCostosReparacion: isAdmin_(session) }
+    }
+  });
+}
+
+function saveRepairCost_(data, session) {
+  if (!isAdmin_(session)) throw new Error("Solo un administrador puede configurar costos de reparación");
+  var damage = clean_(data.danoReparacion, 500);
+  var normalizedDamage = normalizedRepairReason_(damage);
+  var cost = Number(data.costoUnitario);
+  if (!normalizedDamage) throw new Error("Indica el tipo de daño o reparación");
+  if (!isFinite(cost) || cost <= 0 || cost > 1000000000) throw new Error("El costo unitario debe ser mayor que cero");
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = repairCostsSheet_();
+    var rows = sheet.getDataRange().getValues();
+    var matchingRow = 0;
+    for (var index = 1; index < rows.length; index++) {
+      if (normalizedRepairReason_(rows[index][0]) === normalizedDamage) {
+        matchingRow = index + 1;
+        break;
+      }
+    }
+    var output = [[damage, cost, clean_(session.usuario, 100), new Date()]];
+    if (matchingRow) {
+      sheet.getRange(matchingRow, 1, 1, CONFIG.repairCostHeaders.length).setValues(output);
+    } else {
+      sheet.getRange(sheet.getLastRow() + 1, 1, 1, CONFIG.repairCostHeaders.length).setValues(output);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return getMonthlyExpenses_(session);
 }
 
 function getRequests_(data, session) {

@@ -74,6 +74,7 @@ export function createMonthlyDispatchReport(movements, inventory, now = new Date
 
   return {
     months: [...monthTotals].map(([monthKey, totals]) => ({
+      monthKey,
       mes: formatMonth(monthKey),
       unidades: totals.unidades,
       referencias: totals.referencias.size,
@@ -84,14 +85,17 @@ export function createMonthlyDispatchReport(movements, inventory, now = new Date
         first.monthKey.localeCompare(second.monthKey) ||
         second.unidades - first.unidades ||
         first.descripcion.localeCompare(second.descripcion)
-      )
-      .map(({ monthKey: _monthKey, ...item }) => item),
+      ),
     details: dispatches
       .sort((first, second) =>
         first.monthKey.localeCompare(second.monthKey) ||
         String(first.fechaHora).localeCompare(String(second.fechaHora))
       )
-      .map(movement => ({ ...movement, mes: formatMonth(movement.monthKey) })),
+      .map(movement => ({
+        ...movement,
+        mes: formatMonth(movement.monthKey),
+        descripcion: descriptions.get(movement.idArticulo) || movement.idArticulo
+      })),
     totalUnits
   };
 }

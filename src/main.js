@@ -6,6 +6,7 @@ import "./tailwind.css";
 import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.js";
 import { calculateAccessoryRecommendations } from "./services/accessory-recommendations.js";
 import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.js";
+import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workbook.js";
 
         let activeApiRequests = 0;
         let processLoadingTimer = null;
@@ -3292,43 +3293,7 @@ import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.
         const createReportWorkbook = (kind, data) => {
             const workbook = XLSX.utils.book_new();
             reportCatalog = new Map((data.inventario || []).map(item => [item.idArticulo, item]));
-            if (kind === 'despachos-mensuales') {
-                const report = createMonthlyDispatchReport(data.movimientos || [], data.inventario || []);
-                appendReportSheet(workbook, {
-                    name: 'Resumen mensual',
-                    columns: [
-                        { header: 'Mes', value: item => item.mes },
-                        { header: 'Unidades despachadas', value: item => item.unidades },
-                        { header: 'Referencias', value: item => item.referencias },
-                        { header: 'Registros de salida', value: item => item.salidas }
-                    ]
-                }, report.months);
-                appendReportSheet(workbook, {
-                    name: 'Por accesorio',
-                    columns: [
-                        { header: 'Mes', value: item => item.mes },
-                        { header: 'SKU', value: item => item.idArticulo },
-                        { header: 'Descripción', value: item => item.descripcion },
-                        { header: 'Unidades despachadas', value: item => item.unidades },
-                        { header: 'Registros de salida', value: item => item.salidas }
-                    ]
-                }, report.byAccessory);
-                appendReportSheet(workbook, {
-                    name: 'Detalle de salidas',
-                    columns: [
-                        { header: 'Mes', value: item => item.mes },
-                        { header: 'Fecha y hora', value: item => reportDate(item.fechaHora) },
-                        { header: 'SKU', value: item => item.idArticulo },
-                        { header: 'Descripción', value: item => reportCatalog.get(item.idArticulo)?.descripcion || '' },
-                        { header: 'Unidades despachadas', value: item => Number(item.cantidad) || 0 },
-                        { header: 'Cliente', value: item => item.clienteProveedor },
-                        { header: 'Regional', value: item => item.regional },
-                        { header: 'Entregado a', value: item => item.entregadoA },
-                        { header: 'Registrado por', value: item => item.registradoPor },
-                        { header: 'ID transacción', value: item => item.idTransaccion }
-                    ]
-                }, report.details);
-            } else if (kind === 'completo') {
+            if (kind === 'completo') {
                 const inventory = data.inventario || [];
                 const movements = data.movimientos || [];
                 const requests = data.solicitudes || [];
@@ -3418,7 +3383,6 @@ import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.
                 buttons.forEach(item => { item.disabled = true; });
                 feedback.textContent = 'Consultando datos y preparando el archivo Excel...';
                 try {
-                    XLSX ||= (await import('xlsx')).default;
                     const kinds = kind === 'completo'
                         ? ['inventario', 'movimientos', 'solicitudes', 'celulares']
                         : kind === 'despachos-mensuales' ? ['inventario', 'movimientos']
@@ -3428,13 +3392,24 @@ import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.
                         data.analitica = await window.cargarAnaliticaInventario();
                         if (!data.analitica) throw new Error('No se pudo consultar la analítica para generar el reporte.');
                     }
-                    const workbook = createReportWorkbook(kind, data);
-                    const reportName = kind === 'completo' ? 'Reporte_completo' : `Reporte_${kind}`;
-                    XLSX.writeFile(workbook, `${reportName}_${reportFileDate()}.xlsx`, { compression: true });
+                    let workbook;
+                    let workbookWriter;
+                    let monthlyReport;
                     if (kind === 'despachos-mensuales') {
-                        const report = createMonthlyDispatchReport(data.movimientos || [], data.inventario || []);
-                        feedback.textContent = report.totalUnits
-                            ? `Reporte descargado: ${report.months.length} meses anteriores, ${report.totalUnits.toLocaleString('es-CO')} unidades despachadas.`
+                        const styledXlsxModule = await import('xlsx-js-style');
+                        workbookWriter = styledXlsxModule.default || styledXlsxModule;
+                        monthlyReport = createMonthlyDispatchReport(data.movimientos || [], data.inventario || []);
+                        workbook = createMonthlyDispatchWorkbook(monthlyReport, workbookWriter);
+                    } else {
+                        XLSX ||= (await import('xlsx')).default;
+                        workbookWriter = XLSX;
+                        workbook = createReportWorkbook(kind, data);
+                    }
+                    const reportName = kind === 'completo' ? 'Reporte_completo' : `Reporte_${kind}`;
+                    workbookWriter.writeFile(workbook, `${reportName}_${reportFileDate()}.xlsx`, { compression: true });
+                    if (monthlyReport) {
+                        feedback.textContent = monthlyReport.totalUnits
+                            ? `Reporte descargado: ${monthlyReport.months.length} meses anteriores, ${monthlyReport.totalUnits.toLocaleString('es-CO')} unidades despachadas.`
                             : 'No hay despachos confirmados de meses anteriores; se descargó el reporte vacío.';
                     } else feedback.textContent = 'El archivo Excel se descargó correctamente.';
                 } catch (error) {
@@ -3716,6 +3691,159 @@ import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.
                 button.disabled = false;
             }
         };
+
+        const monthlyExpenseCurrency = new Intl.NumberFormat('es-CO', {
+            style: 'currency',
+            currency: 'COP',
+            maximumFractionDigits: 0
+        });
+        let monthlyExpenseData = { meses: [], detalle: [], costosReparacion: [] };
+
+        const monthlyExpenseMonthLabel = monthKey => {
+            const date = new Date(`${monthKey}-01T12:00:00`);
+            return Number.isNaN(date.getTime())
+                ? monthKey
+                : new Intl.DateTimeFormat('es-CO', { month: 'short', year: 'numeric' }).format(date);
+        };
+
+        function renderMonthlyExpenseReport() {
+            const monthSelect = document.getElementById('monthly-expense-month-filter');
+            const months = monthlyExpenseData.meses || [];
+            const previous = monthSelect.value;
+            const selected = months.some(month => month.monthKey === previous)
+                ? previous
+                : months.at(-1)?.monthKey || '';
+            monthSelect.innerHTML = months.length
+                ? months.map(month => `<option value="${window.escapeHtml(month.monthKey)}">${window.escapeHtml(monthlyExpenseMonthLabel(month.monthKey))}</option>`).join('')
+                : '<option value="">Sin gastos registrados</option>';
+            monthSelect.disabled = !months.length;
+            monthSelect.value = selected;
+
+            const month = months.find(item => item.monthKey === selected);
+            const details = (monthlyExpenseData.detalle || []).filter(item => item.periodo === selected);
+            document.getElementById('monthly-expense-total').textContent =
+                monthlyExpenseCurrency.format(Number(month?.total) || 0);
+            document.getElementById('monthly-expense-repair-units').textContent =
+                Number(month?.reparacionesUnidades || 0).toLocaleString('es-CO');
+            document.getElementById('monthly-expense-repair-total').textContent =
+                `Reparaciones: ${monthlyExpenseCurrency.format(Number(month?.reparaciones) || 0)}`;
+            document.getElementById('monthly-expense-accessory-units').textContent =
+                Number(month?.accesoriosUnidades || 0).toLocaleString('es-CO');
+            document.getElementById('monthly-expense-accessory-total').textContent =
+                `Accesorios: ${monthlyExpenseCurrency.format(Number(month?.accesorios) || 0)}`;
+
+            renderDashboardChart('renderMonthlyExpenseChart', document.getElementById('monthly-expense-chart'), {
+                rows: months.map(item => ({
+                    ...item,
+                    mes: monthlyExpenseMonthLabel(item.monthKey)
+                }))
+            });
+            renderDashboardChart('renderExpenseDetailsChart', document.getElementById('monthly-expense-details-chart'), {
+                rows: details.map(item => ({
+                    categoria: item.categoria,
+                    concepto: item.referencia,
+                    valor: Number(item.valorTotal) || 0
+                }))
+            });
+
+            const tbody = document.getElementById('monthly-expense-table-body');
+            tbody.innerHTML = details.length
+                ? details.map(item => `<tr>
+                    <td>${item.categoria === 'reparacion' ? 'Reparación CAPMOVIL' : 'Accesorio proveedor'}</td>
+                    <td>${window.escapeHtml(item.referencia)}</td>
+                    <td>${Number(item.cantidad).toLocaleString('es-CO')}</td>
+                    <td>${item.lineasSinCosto ? 'Parcial' : monthlyExpenseCurrency.format(item.costoUnitarioPromedio)}</td>
+                    <td>${item.lineasSinCosto ? `Parcial: ${monthlyExpenseCurrency.format(item.valorTotal)}` : monthlyExpenseCurrency.format(item.valorTotal)}</td>
+                    <td>${window.escapeHtml(monthlyExpenseMonthLabel(item.periodo))}</td>
+                    <td>${item.fuenteCosto === 'tarifa_dano' ? 'Tarifa configurada por daño' : item.fuenteCosto === 'snapshot_solicitud' ? 'Costo guardado en solicitud' : item.fuenteCosto === 'catalogo_actual' ? 'Costo actual del catálogo' : 'Mixto / sin costo'}</td>
+                </tr>`).join('')
+                : '<tr><td colspan="7" class="insight-empty">No hay líneas de gasto registradas para este mes.</td></tr>';
+
+            const missingCount = Number(month?.reparacionesSinCosto || 0) + Number(month?.accesoriosSinCosto || 0);
+            const missing = document.getElementById('monthly-expense-missing-costs');
+            missing.classList.toggle('is-error', missingCount > 0);
+            missing.textContent = missingCount
+                ? `${missingCount} línea(s) no tienen costo registrado y no se suman al total; completa la tarifa de reparación o el costo del accesorio.`
+                : 'Los importes se calculan con costos registrados; líneas sin costo, si existen, se excluyen del total.';
+
+            const repairCostBody = document.getElementById('repair-cost-table-body');
+            repairCostBody.innerHTML = monthlyExpenseData.costosReparacion.length
+                ? monthlyExpenseData.costosReparacion.map(item => `<tr>
+                    <td>${window.escapeHtml(item.danoReparacion)}</td>
+                    <td>${Number(item.costoUnitario) > 0 ? monthlyExpenseCurrency.format(item.costoUnitario) : 'Sin tarifa'}</td>
+                    <td>${Number(item.equiposEnviados).toLocaleString('es-CO')}</td>
+                    <td><button type="button" class="btn-secondary" data-repair-cost-edit="${window.escapeHtml(item.danoReparacion)}" data-repair-cost-amount="${Number(item.costoUnitario) || ''}">Editar</button></td>
+                </tr>`).join('')
+                : '<tr><td colspan="4" class="insight-empty">Aún no hay daños registrados ni tarifas configuradas.</td></tr>';
+        }
+
+        window.cargarGastosMensuales = async function() {
+            const feedback = document.getElementById('monthly-expense-feedback');
+            const refreshButton = document.getElementById('monthly-expense-refresh');
+            refreshButton.disabled = true;
+            feedback.classList.remove('is-error');
+            feedback.textContent = 'Calculando costos desde reparaciones CAPMOVIL y solicitudes a proveedor...';
+            try {
+                const response = await apiRequest({ action: 'obtener_gastos_mensuales' });
+                const result = await response.json();
+                if (result.status !== 'success') throw new Error(result.message || 'No se pudieron consultar los gastos');
+                monthlyExpenseData = {
+                    meses: Array.isArray(result.data?.meses) ? result.data.meses : [],
+                    detalle: Array.isArray(result.data?.detalle) ? result.data.detalle : [],
+                    costosReparacion: Array.isArray(result.data?.costosReparacion) ? result.data.costosReparacion : []
+                };
+                const missingMonths = (monthlyExpenseData.meses || []).filter(month =>
+                    Number(month.reparacionesSinCosto) > 0 || Number(month.accesoriosSinCosto) > 0
+                ).length;
+                feedback.textContent = missingMonths
+                    ? `Reporte actualizado. Hay ${missingMonths} mes(es) con líneas sin costo; esas líneas no se suman hasta completar el precio.`
+                    : 'Reporte actualizado desde los envíos a CAPMOVIL y las solicitudes con fecha de proveedor.';
+                renderMonthlyExpenseReport();
+            } catch (error) {
+                feedback.textContent = `No se pudieron cargar los gastos: ${error.message}. Si el servicio indica que la acción no está permitida, actualiza y despliega apps-script/Code.gs.`;
+                feedback.classList.add('is-error');
+            } finally {
+                refreshButton.disabled = false;
+            }
+        };
+
+        document.getElementById('monthly-expense-month-filter').addEventListener('change', renderMonthlyExpenseReport);
+        document.getElementById('monthly-expense-refresh').addEventListener('click', window.cargarGastosMensuales);
+        document.getElementById('repair-cost-table-body').addEventListener('click', event => {
+            const button = event.target.closest('[data-repair-cost-edit]');
+            if (!button) return;
+            document.getElementById('repair-cost-damage').value = button.dataset.repairCostEdit;
+            document.getElementById('repair-cost-amount').value = button.dataset.repairCostAmount;
+            document.getElementById('repair-cost-damage').focus();
+        });
+        document.getElementById('repair-cost-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            const button = event.currentTarget.querySelector('button[type="submit"]');
+            button.disabled = true;
+            try {
+                const response = await apiRequest({
+                    action: 'guardar_costo_reparacion',
+                    danoReparacion: document.getElementById('repair-cost-damage').value,
+                    costoUnitario: document.getElementById('repair-cost-amount').value
+                });
+                const result = await response.json();
+                if (result.status !== 'success') throw new Error(result.message || 'No se pudo guardar la tarifa');
+                monthlyExpenseData = {
+                    meses: Array.isArray(result.data?.meses) ? result.data.meses : [],
+                    detalle: Array.isArray(result.data?.detalle) ? result.data.detalle : [],
+                    costosReparacion: Array.isArray(result.data?.costosReparacion) ? result.data.costosReparacion : []
+                };
+                document.getElementById('repair-cost-form').reset();
+                document.getElementById('monthly-expense-feedback').classList.remove('is-error');
+                document.getElementById('monthly-expense-feedback').textContent = 'Tarifa guardada. Los gastos mensuales fueron recalculados.';
+                renderMonthlyExpenseReport();
+            } catch (error) {
+                window.mostrarAlerta(error.message, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        });
+
         document.getElementById('btn-inventory-insights-refresh').addEventListener('click', window.cargarAnaliticaInventario);
 
         const localDateValue = () => {
@@ -4679,7 +4807,10 @@ import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.
             if (tabName === 'equipos') window.cargarEquipos();
             if (tabName === 'capmovil') window.cargarCapMovil();
             if (tabName === 'solicitudes') window.cargarSolicitudes();
-            if (tabName === 'reportes') window.cargarAnaliticaInventario();
+            if (tabName === 'reportes') {
+                window.cargarAnaliticaInventario();
+                window.cargarGastosMensuales();
+            }
             if (tabName === 'historial') {
                 document.querySelector('[data-history-view="accessories"]')?.click();
             }

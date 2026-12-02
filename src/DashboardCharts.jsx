@@ -7,6 +7,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   LabelList,
   ResponsiveContainer,
   Tooltip,
@@ -66,6 +67,91 @@ function renderChart(element, Component, props) {
 
 function EmptyChart({ children }) {
   return <p className="chart-empty-label">{children}</p>;
+}
+
+const expenseCurrency = value => new Intl.NumberFormat('es-CO', {
+  style: 'currency',
+  currency: 'COP',
+  maximumFractionDigits: 0
+}).format(Number(value) || 0);
+
+function ExpenseTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  const chartRow = payload[0]?.payload || {};
+  const hasTotal = Object.hasOwn(chartRow, 'total');
+  return (
+    <div className="chart-tooltip">
+      {label && <p className="chart-tooltip-label">{label}</p>}
+      {payload.filter(item => Number(item.value) > 0).map((item, index) => (
+        <p className="chart-tooltip-item" key={`${item.name}-${index}`}>
+          <span className="chart-tooltip-swatch" style={{ backgroundColor: item.color }} />
+          <span>{item.name}: {expenseCurrency(item.value)}</span>
+        </p>
+      ))}
+      {hasTotal && <p className="chart-tooltip-item"><strong>Total: {expenseCurrency(chartRow.total)}</strong></p>}
+    </div>
+  );
+}
+
+function MonthlyExpenseChart({ rows }) {
+  if (!rows.length) return <EmptyChart>Selecciona archivos con gastos y fechas para ver el historial mensual.</EmptyChart>;
+  return (
+    <div className="recharts-frame" role="img" aria-label="Gastos mensuales agrupados en reparaciones y accesorios">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={rows} margin={{ top: 8, right: 12, bottom: 4, left: 8 }}>
+          <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} vertical={false} />
+          <XAxis
+            dataKey="mes"
+            interval={rows.length <= 8 ? 0 : 'preserveEnd'}
+            tick={{ fontSize: 12, fill: 'var(--chart-axis-color)' }}
+            tickLine={false}
+            axisLine={{ stroke: 'var(--chart-grid-color)' }}
+          />
+          <YAxis hide />
+          <Tooltip content={<ExpenseTooltip />} contentStyle={chartTooltipStyle} />
+          <Legend />
+          <Bar dataKey="reparaciones" name="Reparaciones" stackId="gastos" fill="#4f46e5" maxBarSize={28} />
+          <Bar dataKey="accesorios" name="Accesorios" stackId="gastos" fill="#06b6d4" maxBarSize={28} radius={[4, 4, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function ExpenseDetailsChart({ rows }) {
+  if (!rows.length) return <EmptyChart>Selecciona un mes para ver los gastos por concepto.</EmptyChart>;
+  const data = rows.slice(0, 15);
+  const height = Math.max(170, data.length * 34 + 12);
+  return (
+    <div className="recharts-frame" style={{ height }} role="img" aria-label="Gastos por concepto para el mes seleccionado">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} layout="vertical" margin={{ top: 4, right: 48, bottom: 4, left: 8 }}>
+          <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} horizontal={false} />
+          <XAxis type="number" hide />
+          <YAxis
+            type="category"
+            dataKey="concepto"
+            width={136}
+            tick={{ fontSize: 12, fill: 'var(--chart-axis-color)' }}
+            tickLine={false}
+            axisLine={false}
+            tickFormatter={value => String(value).length > 20 ? `${String(value).slice(0, 19)}…` : value}
+          />
+          <Tooltip
+            content={<ExpenseTooltip />}
+            contentStyle={chartTooltipStyle}
+            formatter={value => [expenseCurrency(value), 'Gasto']}
+          />
+          <Bar dataKey="valor" name="Gasto" maxBarSize={20} radius={[0, 5, 5, 0]}>
+            {data.map((item, index) => (
+              <Cell key={`${item.categoria}-${item.concepto}-${index}`} fill={item.categoria === 'reparacion' ? '#4f46e5' : '#06b6d4'} />
+            ))}
+            <LabelList dataKey="valor" position="right" fill="var(--chart-value-label)" formatter={expenseCurrency} />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
 }
 
 function MovementChart({ rows, months, visibleSeries }) {
@@ -410,4 +496,12 @@ export function renderAccessoriesChart(element, props) {
 
 export function renderSupplierLeadChart(element, props) {
   renderChart(element, SupplierLeadChart, props);
+}
+
+export function renderMonthlyExpenseChart(element, props) {
+  renderChart(element, MonthlyExpenseChart, props);
+}
+
+export function renderExpenseDetailsChart(element, props) {
+  renderChart(element, ExpenseDetailsChart, props);
 }

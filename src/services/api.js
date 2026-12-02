@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbypoud0ri4DicnjRuIZ1yMCFRxRKJwfy8Qbwiltq8Yoy8sOqd0EBbYt0uXOyQebqk-D/exec';
+const API_URL = import.meta.env.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbxZIoTpcOwcM_BhvxXBtn-vCwN5wgkeEd-jYhHK82Pek9vXzHBG4ViQkp4pLnMtmsrK/exec';
 const READ_ACTIONS = new Set([
   'obtener_dashboard',
   'obtener_catalogo',
@@ -8,6 +8,7 @@ const READ_ACTIONS = new Set([
   'obtener_solicitudes',
   'obtener_movimientos',
   'obtener_analitica_inventario',
+  'obtener_gastos_mensuales',
   'buscar_equipo_maestro'
 ]);
 const RESPONSE_CACHE_TTL_MS = 30000;

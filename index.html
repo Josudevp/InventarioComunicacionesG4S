@@ -465,6 +465,70 @@
                     <p id="reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
                     <p class="helper-text">El reporte mensual resume salidas confirmadas anteriores al mes en curso desde el primer movimiento disponible. No se pueden reconstruir meses anteriores al historial registrado.</p>
                 </div>
+                <section id="monthly-expense-reports" class="dashboard-panel dashboard-insights-panel" aria-labelledby="monthly-expense-reports-title">
+                    <div class="dashboard-panel-heading">
+                        <div>
+                            <h2 id="monthly-expense-reports-title">Gastos mensuales estimados</h2>
+                            <p>Costos de reparaciones CAPMOVIL y accesorios solicitados al proveedor.</p>
+                        </div>
+                    </div>
+                    <p class="insights-method-note">Reparaciones: equipos enviados a CAPMOVIL × tarifa registrada para su daño, agrupados por fecha de envío. Accesorios: cantidad solicitada al proveedor × costo unitario guardado en la solicitud (si falta, se usa el costo actual del catálogo), agrupados por fecha de solicitud al proveedor. Son importes estimados, no pagos ni facturas.</p>
+                    <div class="monthly-expense-controls">
+                        <label>Mes
+                            <select id="monthly-expense-month-filter" disabled><option value="">Cargando...</option></select>
+                        </label>
+                        <button type="button" class="btn-secondary" id="monthly-expense-refresh"><i class="fa-solid fa-rotate"></i> Actualizar gastos</button>
+                    </div>
+                    <p id="monthly-expense-feedback" class="insights-feedback" role="status" aria-live="polite">Cargando gastos...</p>
+                    <div class="monthly-expense-kpis">
+                        <article class="kpi-card kpi-economy"><span>Gasto estimado del mes</span><strong id="monthly-expense-total">$0</strong><small>Reparaciones y accesorios</small></article>
+                        <article class="kpi-card kpi-request"><span>Equipos enviados a reparación</span><strong id="monthly-expense-repair-units">0</strong><small id="monthly-expense-repair-total">Reparaciones: $0</small></article>
+                        <article class="kpi-card kpi-warning"><span>Accesorios solicitados al proveedor</span><strong id="monthly-expense-accessory-units">0</strong><small id="monthly-expense-accessory-total">Accesorios: $0</small></article>
+                    </div>
+                    <div class="monthly-expense-chart-grid">
+                        <article class="dashboard-panel monthly-expense-chart-panel">
+                            <h3>Gastos mensuales: reparaciones y accesorios</h3>
+                            <div id="monthly-expense-chart" class="monthly-expense-chart"></div>
+                        </article>
+                        <article class="dashboard-panel monthly-expense-chart-panel">
+                            <h3>Detalle por daño o accesorio</h3>
+                            <div id="monthly-expense-details-chart" class="monthly-expense-chart"></div>
+                        </article>
+                    </div>
+                    <div class="monthly-expense-table-wrap">
+                        <h3>Detalle del mes seleccionado</h3>
+                        <div class="catalog-table-wrap">
+                            <table class="insight-table">
+                                <thead><tr><th>Tipo</th><th>Daño / accesorio</th><th>Unidades</th><th>Costo unitario promedio</th><th>Gasto estimado</th><th>Fecha base</th><th>Origen del costo</th></tr></thead>
+                                <tbody id="monthly-expense-table-body"><tr><td colspan="7" class="insight-empty">Cargando gastos del inventario y solicitudes.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <p id="monthly-expense-missing-costs" class="insights-feedback"></p>
+                    <section class="dashboard-panel monthly-expense-chart-panel" data-admin-only hidden>
+                        <div class="dashboard-panel-heading">
+                            <div>
+                                <h3>Tarifas de reparación por daño</h3>
+                                <p>La tarifa se multiplica por cada equipo enviado a CAPMOVIL con ese daño.</p>
+                            </div>
+                        </div>
+                        <form id="repair-cost-form" class="monthly-expense-controls">
+                            <label>Daño / reparación
+                                <input id="repair-cost-damage" type="text" maxlength="500" required placeholder="Ej. DISPLAY">
+                            </label>
+                            <label>Costo por equipo (COP)
+                                <input id="repair-cost-amount" type="number" min="1" max="1000000000" step="1" required>
+                            </label>
+                            <button type="submit" class="btn-primary">Guardar tarifa</button>
+                        </form>
+                        <div class="catalog-table-wrap">
+                            <table class="insight-table">
+                                <thead><tr><th>Daño / reparación</th><th>Costo unitario</th><th>Equipos históricos</th><th>Acción</th></tr></thead>
+                                <tbody id="repair-cost-table-body"><tr><td colspan="4" class="insight-empty">Cargando tarifas...</td></tr></tbody>
+                            </table>
+                        </div>
+                    </section>
+                </section>
                 <section id="dashboard-inventory-insights" class="dashboard-panel dashboard-insights-panel" aria-labelledby="inventory-insights-title">
                     <div class="dashboard-panel-heading">
                         <div>

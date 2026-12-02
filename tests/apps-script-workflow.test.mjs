@@ -1303,6 +1303,114 @@ test('inventory audit identifies the transaction that first made a SKU negative'
   assert.equal(audit.data.inconsistencias[0].primerMovimientoNegativo.saldoDespues, -1);
 });
 
+test('monthly expense report values CAP repairs by damage and supplier accessory requests by cost snapshot', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'monthly-expense-admin';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'admin', rol: 'admin' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+  const repairSheet = context.capRepairSheet_();
+  repairSheet.getRange(2, 1, 2, context.CONFIG.capRepairHeaders.length).setValues([
+    ['repair-1', new Date('2026-10-10T12:00:00Z'), '2026-10-12', 'Reparación', 'Ana', 'CAP', '', 'Salida a reparación', 'phone-1', '123456789012345', 'Modelo A', 'DISPLAY', '', 'admin'],
+    ['repair-2', new Date('2026-10-11T12:00:00Z'), '2026-11-20', 'Reparación', 'Ana', 'CAP', '', 'Salida a reparación', 'phone-2', '123456789012346', 'Modelo B', 'DISPLAY', '', 'admin']
+  ]);
+  const saveRepairCost = post({
+    action: 'guardar_costo_reparacion',
+    danoReparacion: 'display',
+    costoUnitario: 50000
+  });
+  assert.equal(saveRepairCost.status, 'success');
+  assert.equal(post({
+    action: 'guardar_costo_reparacion',
+    danoReparacion: 'BATERIA',
+    costoUnitario: 30000
+  }).status, 'success');
+
+  const history = context.equipmentHistorySheet_();
+  history.getRange(2, 1, 4, context.CONFIG.equipmentHistoryHeaders.length).setValues([
+    ['history-1', new Date('2026-10-10T12:00:00Z'), 'phone-1', '', 'Modelo A', '', 'Enviados CAP', 'admin', 'DISPLAY'],
+    ['history-2', new Date('2026-10-11T12:00:00Z'), 'phone-2', '', 'Modelo B', '', 'Enviados CAP', 'admin', 'DISPLAY'],
+    ['history-3', new Date('2026-10-25T12:00:00Z'), 'phone-3', '', 'Modelo C', '', 'Enviados CAP', 'admin', 'BATERIA'],
+    ['history-4', new Date('2026-10-26T12:00:00Z'), 'phone-4', '', 'Modelo D', '', 'Enviados CAP', 'admin', 'AUDIO']
+  ]);
+
+  const requests = context.requestSheet_();
+  const request = Array(context.CONFIG.requestHeaders.length).fill('');
+  Object.assign(request, {
+    0: 'request-1', 1: new Date('2026-10-01T12:00:00Z'), 6: 'CARG-USB',
+    7: 'Cargador USB', 8: 4, 9: 'Solicitada', 11: new Date('2026-10-15T12:00:00Z'),
+    19: 12000, 25: 'Comunicaciones', 27: 3
+  });
+  requests.getRange(2, 1, 1, context.CONFIG.requestHeaders.length).setValues([request]);
+  const legacyRequest = Array(context.CONFIG.requestHeaders.length).fill('');
+  Object.assign(legacyRequest, {
+    0: 'request-legacy', 1: new Date('2026-10-02T12:00:00Z'), 6: 'CARG-USB',
+    7: 'Cargador USB', 8: 2, 9: 'Solicitada', 11: new Date('2026-10-18T12:00:00Z'),
+    25: 'Comunicaciones', 27: 2
+  });
+  requests.getRange(3, 1, 1, context.CONFIG.requestHeaders.length).setValues([legacyRequest]);
+  const cancelledRequest = [...request];
+  cancelledRequest[0] = 'request-cancelled';
+  cancelledRequest[9] = 'Anulada';
+  requests.getRange(4, 1, 1, context.CONFIG.requestHeaders.length).setValues([cancelledRequest]);
+  const savedRequest = requests.getDataRange().getValues()[1];
+  assert.equal(savedRequest[11] instanceof Date, true);
+  assert.equal(savedRequest[27], 3);
+  assert.equal(context.requestSupplierQuantity_(savedRequest), 3);
+
+  const report = post({ action: 'obtener_gastos_mensuales' });
+  assert.equal(report.status, 'success');
+  assert.equal(report.data.meses.length, 2);
+  const october = report.data.meses.find(month => month.monthKey === '2026-10');
+  const november = report.data.meses.find(month => month.monthKey === '2026-11');
+  assert.deepEqual({
+    mes: october.monthKey,
+    reparaciones: october.reparaciones,
+    accesorios: october.accesorios,
+    total: october.total,
+    reparacionesUnidades: october.reparacionesUnidades,
+    accesoriosUnidades: october.accesoriosUnidades
+  }, {
+    mes: '2026-10',
+    reparaciones: 80000,
+    accesorios: 86000,
+    total: 166000,
+    reparacionesUnidades: 3,
+    accesoriosUnidades: 5
+  });
+  assert.equal(november.reparaciones, 50000);
+  assert.equal(november.total, 50000);
+  assert.equal(november.reparacionesUnidades, 1);
+  assert.equal(report.data.detalle.find(item => item.categoria === 'reparacion').lineasSinCosto, 0);
+  assert.equal(report.data.detalle.find(item => item.categoria === 'accesorio').fuenteCosto, 'mixta');
+  assert.equal(report.data.detalle.find(item => item.categoria === 'accesorio').valorTotal, 86000);
+  assert.equal(october.reparacionesSinCosto, 1);
+  assert.equal(report.data.detalle.find(item => item.referencia === 'AUDIO').lineasSinCosto, 1);
+  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'DISPLAY').equiposEnviados, 2);
+  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'BATERIA').equiposEnviados, 1);
+  assert.equal(spreadsheet.getSheetByName(context.CONFIG.repairCostsSheet).getLastRow(), 3);
+});
+
+test('monthly expense report allows authenticated reads but restricts repair price changes to admins', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'monthly-expense-user';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+
+  assert.equal(post({ action: 'obtener_gastos_mensuales' }).status, 'success');
+  const denied = post({
+    action: 'guardar_costo_reparacion',
+    danoReparacion: 'DISPLAY',
+    costoUnitario: 50000
+  });
+  assert.equal(denied.status, 'error');
+  assert.match(denied.message, /Solo un administrador/);
+  assert.equal(spreadsheet.getSheetByName(context.CONFIG.repairCostsSheet).getLastRow(), 1);
+});
+
 test('returned phones register by IMEI and retain state transition history', () => {
   const { context, spreadsheet, sessionEntries } = createRuntime();
   const token = 'equipment-session-token';

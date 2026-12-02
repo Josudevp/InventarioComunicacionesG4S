@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import XLSX from 'xlsx-js-style';
 import { createMonthlyDispatchReport } from '../src/services/monthly-dispatch-report.js';
+import { createMonthlyDispatchWorkbook } from '../src/services/monthly-dispatch-workbook.js';
 
 const inventory = [
   { idArticulo: 'CARG-01', descripcion: 'Cargador USB' },
@@ -48,4 +50,40 @@ test('ignora fechas inválidas, cantidades no positivas y estados reversados', (
   ], inventory, new Date(2025, 11, 1));
 
   assert.deepEqual(report, { months: [], byAccessory: [], details: [], totalUnits: 0 });
+});
+
+test('crea hojas mensuales con tablas estilizadas y un detalle separado por mes', () => {
+  const report = createMonthlyDispatchReport([
+    {
+      idTransaccion: '1',
+      fechaHora: '2025-10-12T12:00:00Z',
+      mes: '2025-10',
+      tipoMovimiento: 'Salida',
+      estado: 'Confirmado',
+      idArticulo: 'FOR-01',
+      cantidad: 2,
+      clienteProveedor: 'Cliente',
+      regional: 'Bogotá',
+      entregadoA: 'Usuario',
+      registradoPor: 'Operador'
+    }
+  ], inventory, new Date(2025, 11, 1));
+  const workbook = createMonthlyDispatchWorkbook(report, XLSX);
+  const monthlySheet = workbook.Sheets['Octubre de 2025'];
+  const detailTitleRow = 7;
+
+  assert.deepEqual(workbook.SheetNames, ['Resumen mensual', 'Octubre de 2025', 'Noviembre de 2025']);
+  assert.equal(monthlySheet.A1.s.fill.fgColor.rgb, '17324D');
+  assert.equal(monthlySheet.A4.v, 'SKU');
+  assert.equal(monthlySheet.A4.s.fill.fgColor.rgb, 'D71920');
+  assert.equal(monthlySheet['!autofilter'].ref, 'A4:D5');
+  assert.equal(monthlySheet[`A${detailTitleRow}`].v, 'Detalle de salidas · octubre de 2025');
+  assert.equal(monthlySheet[`B${detailTitleRow + 1}`].v, 'SKU');
+  assert.equal(monthlySheet[`B${detailTitleRow + 2}`].v, 'FOR-01');
+
+  const saved = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), {
+    type: 'buffer',
+    cellStyles: true
+  });
+  assert.equal(saved.Sheets['Octubre de 2025'].A4.s.fgColor.rgb, 'D71920');
 });
