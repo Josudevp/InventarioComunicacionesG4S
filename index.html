@@ -139,6 +139,7 @@
             <button id="tab-equipos-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-equipos" tabindex="-1" onclick="window.switchTab('equipos', this)">Equipos</button>
             <button id="tab-capmovil-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-capmovil" tabindex="-1" onclick="window.switchTab('capmovil', this)">CAPMOVIL</button>
             <button id="tab-historial-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-historial" tabindex="-1" onclick="window.switchTab('historial', this)">Historial</button>
+            <button id="tab-reportes-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-reportes" tabindex="-1" onclick="window.switchTab('reportes', this)">Reportes</button>
         </div>
 
         <main class="container" id="main-content" tabindex="-1">
@@ -437,7 +438,33 @@
                 </div>
             </div>
 
-            <section id="tab-reportes" class="section" role="tabpanel" aria-labelledby="tab-reportes-trigger" hidden>
+            <section id="tab-reportes" class="section" role="tabpanel" aria-labelledby="tab-reportes-trigger">
+                <div class="dashboard-heading">
+                    <div>
+                        <p class="dashboard-eyebrow">COMUNICACIONES · INVENTARIO</p>
+                        <h1>Reportes de inventario</h1>
+                    </div>
+                </div>
+                <div class="card reports-card">
+                    <div class="reports-heading">
+                        <div>
+                            <h2 id="reports-title">Descargar reportes</h2>
+                            <p>Genera archivos Excel con datos actualizados del inventario, movimientos y solicitudes.</p>
+                        </div>
+                        <i class="fa-solid fa-file-excel" aria-hidden="true"></i>
+                    </div>
+                    <div class="reports-actions">
+                        <button type="button" class="btn-primary" data-report-download="completo"><i class="fa-solid fa-download"></i> Libro completo</button>
+                        <button type="button" class="btn-secondary" data-report-download="despachos-mensuales"><i class="fa-solid fa-calendar-days"></i> Unidades despachadas por mes</button>
+                        <button type="button" class="btn-secondary" data-report-download="analitica"><i class="fa-solid fa-chart-line"></i> Análisis de inventario</button>
+                        <button type="button" class="btn-secondary" data-report-download="inventario"><i class="fa-solid fa-boxes-stacked"></i> Inventario actual</button>
+                        <button type="button" class="btn-secondary" data-report-download="movimientos"><i class="fa-solid fa-arrow-right-arrow-left"></i> Movimientos</button>
+                        <button type="button" class="btn-secondary" data-report-download="solicitudes"><i class="fa-solid fa-clipboard-list"></i> Solicitudes</button>
+                        <button type="button" class="btn-secondary" data-report-download="celulares"><i class="fa-solid fa-mobile-screen-button"></i> Equipos celulares</button>
+                    </div>
+                    <p id="reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
+                    <p class="helper-text">El reporte mensual resume salidas confirmadas anteriores al mes en curso desde el primer movimiento disponible. No se pueden reconstruir meses anteriores al historial registrado.</p>
+                </div>
                 <section id="dashboard-inventory-insights" class="dashboard-panel dashboard-insights-panel" aria-labelledby="inventory-insights-title">
                     <div class="dashboard-panel-heading">
                         <div>
@@ -533,25 +560,6 @@
                         </section>
                     </div>
                 </section>
-                <div class="card reports-card">
-                    <div class="reports-heading">
-                        <div>
-                            <h2 id="reports-title">Descargar reportes</h2>
-                            <p>Genera archivos Excel con datos actualizados del inventario, movimientos y solicitudes.</p>
-                        </div>
-                        <i class="fa-solid fa-file-excel" aria-hidden="true"></i>
-                    </div>
-                    <div class="reports-actions">
-                        <button type="button" class="btn-primary" data-report-download="completo"><i class="fa-solid fa-download"></i> Libro completo</button>
-                        <button type="button" class="btn-secondary" data-report-download="analitica"><i class="fa-solid fa-chart-line"></i> Análisis de inventario</button>
-                        <button type="button" class="btn-secondary" data-report-download="inventario"><i class="fa-solid fa-boxes-stacked"></i> Inventario actual</button>
-                        <button type="button" class="btn-secondary" data-report-download="movimientos"><i class="fa-solid fa-arrow-right-arrow-left"></i> Movimientos</button>
-                        <button type="button" class="btn-secondary" data-report-download="solicitudes"><i class="fa-solid fa-clipboard-list"></i> Solicitudes</button>
-                        <button type="button" class="btn-secondary" data-report-download="celulares"><i class="fa-solid fa-mobile-screen-button"></i> Equipos celulares</button>
-                    </div>
-                    <p id="reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
-                    <p class="helper-text">El libro completo incluye resumen, inventario valorizado, alertas de stock, movimientos y solicitudes. Los datos se consultan al momento de descargar.</p>
-                </div>
             </section>
 
             <!-- TAB ACCESORIOS (CRUD) -->

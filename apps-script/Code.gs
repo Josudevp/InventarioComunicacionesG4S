@@ -469,6 +469,7 @@ function getMovements_(data, session) {
     if (total >= page.offset && result.length < page.limit) {
       result.push({
         idTransaccion: clean_(row[0], 100), fechaHora: date,
+        mes: dateKey.slice(0, 7),
         idArticulo: clean_(row[2], 100), tipoMovimiento: clean_(row[3], 100),
         cantidad: number_(row[4]), registradoPor: clean_(row[5], 100),
         entregadoA: clean_(row[6], 150), clienteProveedor: clean_(row[7], 150),

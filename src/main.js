@@ -5,6 +5,7 @@ import "choices.js/public/assets/styles/choices.min.css";
 import "./tailwind.css";
 import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.js";
 import { calculateAccessoryRecommendations } from "./services/accessory-recommendations.js";
+import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.js";
 
         let activeApiRequests = 0;
         let processLoadingTimer = null;
@@ -3291,7 +3292,43 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
         const createReportWorkbook = (kind, data) => {
             const workbook = XLSX.utils.book_new();
             reportCatalog = new Map((data.inventario || []).map(item => [item.idArticulo, item]));
-            if (kind === 'completo') {
+            if (kind === 'despachos-mensuales') {
+                const report = createMonthlyDispatchReport(data.movimientos || [], data.inventario || []);
+                appendReportSheet(workbook, {
+                    name: 'Resumen mensual',
+                    columns: [
+                        { header: 'Mes', value: item => item.mes },
+                        { header: 'Unidades despachadas', value: item => item.unidades },
+                        { header: 'Referencias', value: item => item.referencias },
+                        { header: 'Registros de salida', value: item => item.salidas }
+                    ]
+                }, report.months);
+                appendReportSheet(workbook, {
+                    name: 'Por accesorio',
+                    columns: [
+                        { header: 'Mes', value: item => item.mes },
+                        { header: 'SKU', value: item => item.idArticulo },
+                        { header: 'Descripción', value: item => item.descripcion },
+                        { header: 'Unidades despachadas', value: item => item.unidades },
+                        { header: 'Registros de salida', value: item => item.salidas }
+                    ]
+                }, report.byAccessory);
+                appendReportSheet(workbook, {
+                    name: 'Detalle de salidas',
+                    columns: [
+                        { header: 'Mes', value: item => item.mes },
+                        { header: 'Fecha y hora', value: item => reportDate(item.fechaHora) },
+                        { header: 'SKU', value: item => item.idArticulo },
+                        { header: 'Descripción', value: item => reportCatalog.get(item.idArticulo)?.descripcion || '' },
+                        { header: 'Unidades despachadas', value: item => Number(item.cantidad) || 0 },
+                        { header: 'Cliente', value: item => item.clienteProveedor },
+                        { header: 'Regional', value: item => item.regional },
+                        { header: 'Entregado a', value: item => item.entregadoA },
+                        { header: 'Registrado por', value: item => item.registradoPor },
+                        { header: 'ID transacción', value: item => item.idTransaccion }
+                    ]
+                }, report.details);
+            } else if (kind === 'completo') {
                 const inventory = data.inventario || [];
                 const movements = data.movimientos || [];
                 const requests = data.solicitudes || [];
@@ -3384,6 +3421,7 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
                     XLSX ||= (await import('xlsx')).default;
                     const kinds = kind === 'completo'
                         ? ['inventario', 'movimientos', 'solicitudes', 'celulares']
+                        : kind === 'despachos-mensuales' ? ['inventario', 'movimientos']
                         : kind === 'analitica' ? [] : [kind];
                     const data = await fetchReportData(kinds);
                     if (kind === 'analitica') {
@@ -3393,7 +3431,12 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
                     const workbook = createReportWorkbook(kind, data);
                     const reportName = kind === 'completo' ? 'Reporte_completo' : `Reporte_${kind}`;
                     XLSX.writeFile(workbook, `${reportName}_${reportFileDate()}.xlsx`, { compression: true });
-                    feedback.textContent = 'El archivo Excel se descargó correctamente.';
+                    if (kind === 'despachos-mensuales') {
+                        const report = createMonthlyDispatchReport(data.movimientos || [], data.inventario || []);
+                        feedback.textContent = report.totalUnits
+                            ? `Reporte descargado: ${report.months.length} meses anteriores, ${report.totalUnits.toLocaleString('es-CO')} unidades despachadas.`
+                            : 'No hay despachos confirmados de meses anteriores; se descargó el reporte vacío.';
+                    } else feedback.textContent = 'El archivo Excel se descargó correctamente.';
                 } catch (error) {
                     console.error('Error al generar el reporte:', error);
                     feedback.textContent = `No se pudo generar el reporte: ${error.message}`;
@@ -4636,6 +4679,7 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
             if (tabName === 'equipos') window.cargarEquipos();
             if (tabName === 'capmovil') window.cargarCapMovil();
             if (tabName === 'solicitudes') window.cargarSolicitudes();
+            if (tabName === 'reportes') window.cargarAnaliticaInventario();
             if (tabName === 'historial') {
                 document.querySelector('[data-history-view="accessories"]')?.click();
             }
