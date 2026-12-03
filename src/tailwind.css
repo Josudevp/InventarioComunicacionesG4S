@@ -1247,20 +1247,44 @@
     display: none;
   }
 
-  .process-loading {
-    @apply fixed inset-0 z-9990 grid place-items-center bg-slate-950/25 p-4 backdrop-blur-[1px];
+  #process-loading.process-loading {
+    position: fixed;
+    z-index: 100000;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 4px;
+    overflow: hidden;
+    background: #fecaca;
+    pointer-events: none;
   }
 
-  .process-loading-card {
-    @apply flex min-w-56 items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm font-bold text-slate-800 shadow-2xl;
+  #process-loading .process-loading-card {
+    display: none !important;
   }
 
-  .process-loading-card i {
-    @apply text-xl text-g4s-red;
+  #process-loading .process-loading-bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 32%;
+    background: #dc2626;
+    box-shadow: 0 0 10px rgb(220 38 38 / 75%);
+    animation: process-loading-sweep 2.2s cubic-bezier(.4, 0, .2, 1) infinite;
   }
 
-  :root[data-theme="dark"] .process-loading-card {
-    @apply border-slate-700 bg-[#151b2b] text-slate-100;
+  @keyframes process-loading-sweep {
+    0% { transform: translateX(-105%); }
+    55% { transform: translateX(225%); }
+    100% { transform: translateX(420%); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #process-loading .process-loading-bar {
+      inset: 0;
+      width: 100%;
+      animation: none;
+      opacity: 1;
+    }
   }
 
   #alert-box[hidden],

@@ -22,10 +22,8 @@
         <button type="button" id="alert-dismiss" class="alert-dismiss" aria-label="Cerrar aviso">&times;</button>
     </div>
     <div id="process-loading" class="process-loading" role="status" aria-live="polite" aria-atomic="true" hidden>
-        <div class="process-loading-card">
-            <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
-            <span id="process-loading-message">Procesando...</span>
-        </div>
+        <span class="process-loading-bar" aria-hidden="true"></span>
+        <span id="process-loading-message" class="sr-only">Procesando...</span>
     </div>
     <div id="confirm-dialog" class="confirm-dialog" hidden>
         <section class="confirm-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" tabindex="-1">

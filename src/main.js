@@ -222,7 +222,8 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
         const equipmentRegistrationStatuses = ['Disponible', 'Dañado', 'Disposición final'];
         const equipmentDamageOptions = [
             'DISPLAY', 'BATERIA', 'CAMARA', 'DAÑO FISICO',
-            'BANDEJA SIM', 'BOTONES', 'AUDIO', 'CUENTA BLOQUEADA', 'PIN DE CARGA'
+            'BANDEJA SIM', 'BOTONES', 'AUDIO', 'CUENTA BLOQUEADA', 'PIN DE CARGA',
+            'Sensor', 'Microfondo', 'Bocinas', 'NO ENCIENDE', 'Tapa trasera'
         ];
         let distributionRows = [];
         let distributionConfirmed = false;
