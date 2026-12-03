@@ -93,10 +93,10 @@ function ExpenseTooltip({ active, payload, label }) {
   );
 }
 
-function MonthlyExpenseChart({ rows }) {
-  if (!rows.length) return <EmptyChart>Selecciona archivos con gastos y fechas para ver el historial mensual.</EmptyChart>;
+function MonthlyExpenseChart({ rows, showRepairs = true }) {
+  if (!rows.length) return <EmptyChart>No hay solicitudes de accesorios con fecha para mostrar.</EmptyChart>;
   return (
-    <div className="recharts-frame" role="img" aria-label="Gastos mensuales agrupados en reparaciones y accesorios">
+    <div className="recharts-frame" role="img" aria-label={showRepairs ? 'Gastos mensuales agrupados en reparaciones y accesorios' : 'Gastos mensuales en accesorios'}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={rows} margin={{ top: 8, right: 12, bottom: 4, left: 8 }}>
           <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} vertical={false} />
@@ -110,7 +110,7 @@ function MonthlyExpenseChart({ rows }) {
           <YAxis hide />
           <Tooltip content={<ExpenseTooltip />} contentStyle={chartTooltipStyle} />
           <Legend />
-          <Bar dataKey="reparaciones" name="Reparaciones" stackId="gastos" fill="#4f46e5" maxBarSize={28} />
+          {showRepairs && <Bar dataKey="reparaciones" name="Reparaciones" stackId="gastos" fill="#4f46e5" maxBarSize={28} />}
           <Bar dataKey="accesorios" name="Accesorios" stackId="gastos" fill="#06b6d4" maxBarSize={28} radius={[4, 4, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
@@ -119,23 +119,23 @@ function MonthlyExpenseChart({ rows }) {
 }
 
 function ExpenseDetailsChart({ rows }) {
-  if (!rows.length) return <EmptyChart>Selecciona un mes para ver los gastos por concepto.</EmptyChart>;
-  const data = rows.slice(0, 15);
-  const height = Math.max(170, data.length * 34 + 12);
+  if (!rows.length) return <EmptyChart>Selecciona un mes para ver el gasto por accesorio.</EmptyChart>;
+  const data = [...rows].sort((first, second) => second.valor - first.valor).slice(0, 8);
+  const height = Math.max(220, data.length * 30 + 12);
   return (
-    <div className="recharts-frame" style={{ height }} role="img" aria-label="Gastos por concepto para el mes seleccionado">
+    <div className="recharts-frame" style={{ height }} role="img" aria-label="Gastos por accesorio para el mes seleccionado">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} layout="vertical" margin={{ top: 4, right: 48, bottom: 4, left: 8 }}>
+        <BarChart data={data} layout="vertical" margin={{ top: 4, right: 12, bottom: 4, left: 8 }}>
           <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} horizontal={false} />
           <XAxis type="number" hide />
           <YAxis
             type="category"
             dataKey="concepto"
-            width={136}
+            width={154}
             tick={{ fontSize: 12, fill: 'var(--chart-axis-color)' }}
             tickLine={false}
             axisLine={false}
-            tickFormatter={value => String(value).length > 20 ? `${String(value).slice(0, 19)}…` : value}
+            tickFormatter={value => String(value).length > 22 ? `${String(value).slice(0, 21)}…` : value}
           />
           <Tooltip
             content={<ExpenseTooltip />}
@@ -146,7 +146,6 @@ function ExpenseDetailsChart({ rows }) {
             {data.map((item, index) => (
               <Cell key={`${item.categoria}-${item.concepto}-${index}`} fill={item.categoria === 'reparacion' ? '#4f46e5' : '#06b6d4'} />
             ))}
-            <LabelList dataKey="valor" position="right" fill="var(--chart-value-label)" formatter={expenseCurrency} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>

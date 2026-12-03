@@ -502,6 +502,20 @@ test('dashboard includes the last twelve months of incoming and outgoing unit to
   assert.equal(currentMonthTotals.salidas, 2);
 });
 
+test('dashboard available units never subtract negative accessory balances', () => {
+  const { context, spreadsheet } = createRuntime();
+  spreadsheet.getSheetByName('Inventario accesorios').getRange(3, 1, 2, 11).setValues([
+    ['POSITIVE', 'Otro', 'Stock positivo', 12, 0, 0, 12, 0, '', true, 0],
+    ['NEGATIVE', 'Otro', 'Stock con inconsistencia', -107, 0, 0, -107, 0, '', true, 0]
+  ]);
+
+  const dashboard = response(context.getDashboard_({ usuario: 'admin', rol: 'admin' }));
+
+  assert.equal(dashboard.data.unidades, 12);
+  assert.equal(response(context.getCatalog_({ usuario: 'admin', rol: 'admin' })).data
+    .find(item => item.idArticulo === 'NEGATIVE').stockActual, -107);
+});
+
 test('dashboard can skip cellphone metrics and reuse its movement sheet read', () => {
   const { context } = createRuntime();
   let movementSheetReads = 0;
@@ -1303,7 +1317,7 @@ test('inventory audit identifies the transaction that first made a SKU negative'
   assert.equal(audit.data.inconsistencias[0].primerMovimientoNegativo.saldoDespues, -1);
 });
 
-test('monthly expense report values CAP repairs by damage and supplier accessory requests by cost snapshot', () => {
+test('monthly expense report values accessories exclusively from current catalog costs', () => {
   const { context, spreadsheet, sessionEntries } = createRuntime();
   const token = 'monthly-expense-admin';
   sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'admin', rol: 'admin' }));
@@ -1329,31 +1343,86 @@ test('monthly expense report values CAP repairs by damage and supplier accessory
 
   const history = context.equipmentHistorySheet_();
   history.getRange(2, 1, 4, context.CONFIG.equipmentHistoryHeaders.length).setValues([
-    ['history-1', new Date('2026-10-10T12:00:00Z'), 'phone-1', '', 'Modelo A', '', 'Enviados CAP', 'admin', 'DISPLAY'],
+    ['history-1', new Date('2026-10-10T12:00:00Z'), 'phone-1', '', 'MOTO G22', '', 'Enviados CAP', 'admin', 'DISPLAY'],
     ['history-2', new Date('2026-10-11T12:00:00Z'), 'phone-2', '', 'Modelo B', '', 'Enviados CAP', 'admin', 'DISPLAY'],
     ['history-3', new Date('2026-10-25T12:00:00Z'), 'phone-3', '', 'Modelo C', '', 'Enviados CAP', 'admin', 'BATERIA'],
-    ['history-4', new Date('2026-10-26T12:00:00Z'), 'phone-4', '', 'Modelo D', '', 'Enviados CAP', 'admin', 'AUDIO']
+    ['history-4', new Date('2026-10-26T12:00:00Z'), 'phone-4', '', 'MOTO G22', '', 'Enviados CAP', 'admin', 'AUDIO']
+  ]);
+  history.getRange(6, 1, 4, context.CONFIG.equipmentHistoryHeaders.length).setValues([
+    ['history-5', new Date('2026-11-05T12:00:00Z'), 'phone-1', '', 'MOTO G22', 'Enviados CAP', 'Disponible', 'admin', ''],
+    ['history-6', new Date('2026-11-20T12:00:00Z'), 'phone-3', '', 'Modelo C', 'Enviados CAP', 'Dañado', 'admin', ''],
+    ['history-7', new Date('2026-11-25T12:00:00Z'), 'phone-4', '', 'MOTO G22', 'Enviados CAP', 'Despachado a puesto', 'admin', ''],
+    ['history-8', new Date('2026-11-26T12:00:00Z'), 'phone-1', '', 'Modelo A', 'Disponible', 'Disponible', 'admin', '']
+  ]);
+  history.getRange(10, 1, 4, context.CONFIG.equipmentHistoryHeaders.length).setValues([
+    ['history-9', new Date('2026-11-03T12:00:00Z'), 'phone-5', '', 'MOTO E22', '', 'Enviados CAP', 'admin', 'DISPLAY'],
+    ['history-10', new Date('2026-11-07T12:00:00Z'), 'phone-5', '', 'MOTO E22', 'Enviados CAP', 'Disponible', 'admin', ''],
+    ['history-11', new Date('2026-11-04T12:00:00Z'), 'phone-6', '', 'MOTO E22', '', 'Enviados CAP', 'admin', 'DISPLAY'],
+    ['history-12', new Date('2026-11-08T12:00:00Z'), 'phone-6', '', 'MOTO E22', 'Enviados CAP', 'Disponible', 'admin', '']
+  ]);
+  context.equipmentSheet_().getRange(2, 1, 4, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-1', new Date('2026-09-01T12:00:00Z'), 'MOTO G22', '', 'BUEN ESTADO', 'Disponible', 'admin', new Date('2026-11-05T12:00:00Z'), 'admin', '123456789012345', ''],
+    ['phone-4', new Date('2026-09-01T12:00:00Z'), 'MOTO G22', '', 'BUEN ESTADO', 'Despachado a puesto', 'admin', new Date('2026-11-25T12:00:00Z'), 'admin', '543210987654321', ''],
+    ['phone-5', new Date('2026-09-01T12:00:00Z'), 'MOTO E22', '', 'BUEN ESTADO', 'Disponible', 'admin', new Date('2026-11-07T12:00:00Z'), 'admin', '643210987654321', ''],
+    ['phone-6', new Date('2026-09-01T12:00:00Z'), 'MOTO E22', '', 'BUEN ESTADO', 'Disponible', 'admin', new Date('2026-11-08T12:00:00Z'), 'admin', '743210987654321', '']
   ]);
 
   const requests = context.requestSheet_();
   const request = Array(context.CONFIG.requestHeaders.length).fill('');
   Object.assign(request, {
     0: 'request-1', 1: new Date('2026-10-01T12:00:00Z'), 6: 'CARG-USB',
-    7: 'Cargador USB', 8: 4, 9: 'Solicitada', 11: new Date('2026-10-15T12:00:00Z'),
-    19: 12000, 25: 'Comunicaciones', 27: 3
+    7: 'Cargador USB', 8: 4, 9: 'Recibida', 11: new Date('2026-10-15T12:00:00Z'),
+    12: new Date('2026-10-16T12:00:00Z'), 19: 12000, 25: 'Comunicaciones', 27: 3, 28: 3
   });
   requests.getRange(2, 1, 1, context.CONFIG.requestHeaders.length).setValues([request]);
   const legacyRequest = Array(context.CONFIG.requestHeaders.length).fill('');
   Object.assign(legacyRequest, {
     0: 'request-legacy', 1: new Date('2026-10-02T12:00:00Z'), 6: 'CARG-USB',
-    7: 'Cargador USB', 8: 2, 9: 'Solicitada', 11: new Date('2026-10-18T12:00:00Z'),
-    25: 'Comunicaciones', 27: 2
+    7: 'Cargador USB', 8: 2, 9: 'Recibida', 11: new Date('2026-10-18T12:00:00Z'),
+    12: new Date('2026-10-19T12:00:00Z'), 25: 'Comunicaciones', 27: 2, 28: 2
   });
   requests.getRange(3, 1, 1, context.CONFIG.requestHeaders.length).setValues([legacyRequest]);
   const cancelledRequest = [...request];
   cancelledRequest[0] = 'request-cancelled';
   cancelledRequest[9] = 'Anulada';
   requests.getRange(4, 1, 1, context.CONFIG.requestHeaders.length).setValues([cancelledRequest]);
+  const missingCostRequest = Array(context.CONFIG.requestHeaders.length).fill('');
+  Object.assign(missingCostRequest, {
+    0: 'request-no-cost', 1: new Date('2026-11-02T12:00:00Z'), 6: 'UNKNOWN-SKU',
+    7: 'Artículo sin costo', 8: 2, 9: 'Recibida', 11: new Date('2026-11-15T12:00:00Z'),
+    12: new Date('2026-11-16T12:00:00Z'), 25: 'Comunicaciones', 27: 2, 28: 2
+  });
+  requests.getRange(5, 1, 1, context.CONFIG.requestHeaders.length).setValues([missingCostRequest]);
+  const pendingDecember = Array(context.CONFIG.requestHeaders.length).fill('');
+  Object.assign(pendingDecember, {
+    0: 'request-pending-december', 1: new Date('2026-12-19T12:00:00Z'), 6: 'POWERBANK',
+    7: 'Powerbank', 8: 1, 9: 'Solicitada', 11: new Date('2026-12-20T12:00:00Z'),
+    25: 'Comunicaciones', 27: 1
+  });
+  requests.getRange(6, 1, 1, context.CONFIG.requestHeaders.length).setValues([pendingDecember]);
+  const receivedJanuary = Array(context.CONFIG.requestHeaders.length).fill('');
+  Object.assign(receivedJanuary, {
+    0: 'request-received-january', 1: new Date('2026-12-19T12:00:00Z'), 6: 'POWERBANK',
+    7: 'Powerbank', 8: 3, 9: 'Cerrada', 11: new Date('2026-12-20T12:00:00Z'),
+    12: new Date('2027-01-03T12:00:00Z'), 19: 5000, 25: 'Comunicaciones', 27: 3, 28: 3
+  });
+  requests.getRange(7, 1, 1, context.CONFIG.requestHeaders.length).setValues([receivedJanuary]);
+  context.movementSheet_().getRange(2, 1, 2, context.CONFIG.movementHeaders.length).setValues([
+    ['REC-request-received-january-dec', new Date('2026-12-28T12:00:00Z'), 'POWERBANK', 'Entrada', 1, 'admin', '', 'CAPMOVIL', 'Bogota', 'Confirmado', '', 'Recepcion parcial de solicitud request-received-january', '', 'Comunicaciones'],
+    ['REC-request-received-january-jan', new Date('2027-01-03T12:00:00Z'), 'POWERBANK', 'Entrada', 2, 'admin', '', 'CAPMOVIL', 'Bogota', 'Confirmado', '', 'Recepcion parcial de solicitud request-received-january', '', 'Comunicaciones']
+  ]);
+  context.movementSheet_().getRange(4, 1, 1, context.CONFIG.movementHeaders.length).setValues([
+    ['entry-cap-chargers', new Date('2026-10-21T12:00:00Z'), 'CARG-USB', 'Entrada', 2, 'admin', '', 'CAPMOVIL', 'Bogota', 'Confirmado', '', '', '', '']
+  ]);
+  context.movementSheet_().getRange(5, 1, 2, context.CONFIG.movementHeaders.length).setValues([
+    ['sale-chargers-client', new Date('2026-10-22T12:00:00Z'), 'CARG-USB', 'Salida', 1, 'operador', 'Ana', 'Cliente A', 'Bogota', 'Confirmado', '', 'Entrega cliente', '', ''],
+    ['adjustment-chargers-backup', new Date('2026-10-23T12:00:00Z'), 'CARG-USB', 'Ajuste negativo', 1, 'admin', '', '', 'Bogota', 'Confirmado', '', 'Reserva backup bodega', '', '']
+  ]);
+  context.inventorySheet_().getRange(3, 1, 3, 11).setValues([
+    ['POWERBANK', 'Powerbank', 'Powerbank', 0, 0, 0, 0, 0, '', true, 100000],
+    ['VID-G22', 'Vidrio templado', 'Vidrio templado MOTO G22', 0, 0, 0, 0, 0, '', true, 8000],
+    ['VID-E22', 'Vidrio templado', 'Vidrio E22', 0, 0, 0, 0, 0, '', true, 3800]
+  ]);
   const savedRequest = requests.getDataRange().getValues()[1];
   assert.equal(savedRequest[11] instanceof Date, true);
   assert.equal(savedRequest[27], 3);
@@ -1361,34 +1430,80 @@ test('monthly expense report values CAP repairs by damage and supplier accessory
 
   const report = post({ action: 'obtener_gastos_mensuales' });
   assert.equal(report.status, 'success');
-  assert.equal(report.data.meses.length, 2);
+  assert.equal(report.data.permisos.puedeEditarCostosReparacion, true);
+  assert.equal(report.data.meses.length, 4);
+  assert.equal(post({ action: 'obtener_catalogo' }).data[0].stockInicial, 0);
   const october = report.data.meses.find(month => month.monthKey === '2026-10');
   const november = report.data.meses.find(month => month.monthKey === '2026-11');
+  const december = report.data.meses.find(month => month.monthKey === '2026-12');
+  const january = report.data.meses.find(month => month.monthKey === '2027-01');
   assert.deepEqual({
     mes: october.monthKey,
     reparaciones: october.reparaciones,
     accesorios: october.accesorios,
     total: october.total,
     reparacionesUnidades: october.reparacionesUnidades,
-    accesoriosUnidades: october.accesoriosUnidades
+    accesoriosUnidades: october.accesoriosUnidades,
+    vidriosPorReparacionUnidades: october.vidriosPorReparacionUnidades
   }, {
     mes: '2026-10',
-    reparaciones: 80000,
-    accesorios: 86000,
-    total: 166000,
-    reparacionesUnidades: 3,
-    accesoriosUnidades: 5
+    reparaciones: 0,
+    accesorios: 175000,
+    total: 175000,
+    reparacionesUnidades: 0,
+    accesoriosUnidades: 7,
+    vidriosPorReparacionUnidades: 0
   });
-  assert.equal(november.reparaciones, 50000);
-  assert.equal(november.total, 50000);
-  assert.equal(november.reparacionesUnidades, 1);
-  assert.equal(report.data.detalle.find(item => item.categoria === 'reparacion').lineasSinCosto, 0);
-  assert.equal(report.data.detalle.find(item => item.categoria === 'accesorio').fuenteCosto, 'mixta');
-  assert.equal(report.data.detalle.find(item => item.categoria === 'accesorio').valorTotal, 86000);
-  assert.equal(october.reparacionesSinCosto, 1);
-  assert.equal(report.data.detalle.find(item => item.referencia === 'AUDIO').lineasSinCosto, 1);
-  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'DISPLAY').equiposEnviados, 2);
-  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'BATERIA').equiposEnviados, 1);
+  assert.equal(november.reparaciones, 180000);
+  assert.equal(november.accesorios, 23600);
+  assert.equal(november.total, 203600);
+  assert.equal(november.reparacionesUnidades, 5);
+  assert.equal(november.vidriosPorReparacionUnidades, 4);
+  assert.equal(october.reparacionesUnidades, 0);
+  assert.equal(november.reparacionesSinCosto, 1);
+  assert.equal(december.accesorios, 100000);
+  assert.equal(december.accesoriosUnidades, 1);
+  assert.equal(january.accesorios, 200000);
+  assert.equal(january.accesoriosUnidades, 2);
+  assert.equal(report.data.detalle.find(item => item.referencia === 'DISPLAY' && item.categoria === 'reparacion').periodo, '2026-11');
+  assert.equal(report.data.detalle.find(item => item.referencia === 'AUDIO').costoUnitario, null);
+  assert.equal(report.data.detalle.filter(item => item.categoria === 'accesorio').reduce((total, item) => total + item.valorTotal, 0), 498600);
+  assert.deepEqual(report.data.detalle
+    .filter(item => item.idArticulo === 'CARG-USB')
+    .map(item => [item.costoUnitario, item.valorTotal, item.fuenteCosto, item.origenGasto])
+    .sort((first, second) => first[3].localeCompare(second[3])), [
+    [25000, 50000, 'catalogo_actual', 'Entrada · CAPMOVIL'],
+    [25000, 125000, 'catalogo_actual', 'Recepción histórica']
+  ]);
+  const chargerEntry = report.data.detalle.find(item =>
+    item.idArticulo === 'CARG-USB' && item.origenGasto === 'Entrada · CAPMOVIL'
+  );
+  assert.equal(chargerEntry.movimientosContabilizados.reduce((total, movement) => total + movement.cantidad, 0), chargerEntry.cantidad);
+  assert.equal(chargerEntry.movimientosContabilizados[0].idTransaccion, 'entry-cap-chargers');
+  assert.deepEqual(chargerEntry.movimientosRelacionados.map(movement => movement.destino).sort(), [
+    'Backup / reserva',
+    'Cliente'
+  ]);
+  assert.equal(chargerEntry.movimientosRelacionados.every(movement => movement.esContextual), true);
+  assert.deepEqual(report.data.detalle
+    .filter(item => item.idArticulo === 'VID-G22')
+    .map(item => [item.periodo, item.cantidad, item.valorTotal, item.origenGasto]), [
+    ['2026-11', 2, 16000, 'Vidrio por reparación']
+  ]);
+  assert.deepEqual(report.data.detalle
+    .filter(item => item.idArticulo === 'VID-E22')
+    .map(item => [item.periodo, item.cantidad, item.valorTotal, item.origenGasto]), [
+    ['2026-11', 2, 7600, 'Vidrio por reparación']
+  ]);
+  assert.equal(report.data.detalle.some(item => Object.hasOwn(item, 'equiposReparados')), false);
+  assert.equal(report.data.detalle.find(item => item.idArticulo === 'UNKNOWN-SKU').cantidadSinCosto, 2);
+  assert.equal(report.data.detalle.find(item => item.idArticulo === 'POWERBANK' && item.periodo === '2026-12').cantidad, 1);
+  assert.equal(report.data.detalle.find(item => item.idArticulo === 'POWERBANK' && item.periodo === '2027-01').cantidad, 2);
+  assert.equal(report.data.detalle.find(item => item.idArticulo === 'POWERBANK').costoUnitario, 100000);
+  assert.deepEqual(report.data.accesoriosSinCosto.map(item => [item.idArticulo, item.unidades]), [['UNKNOWN-SKU', 2]]);
+  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'DISPLAY').equiposDevueltos, 3);
+  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'BATERIA').equiposDevueltos, 1);
+  assert.equal(report.data.costosReparacion.find(item => item.danoReparacion === 'AUDIO').equiposDevueltos, 1);
   assert.equal(spreadsheet.getSheetByName(context.CONFIG.repairCostsSheet).getLastRow(), 3);
 });
 
@@ -1400,7 +1515,9 @@ test('monthly expense report allows authenticated reads but restricts repair pri
     postData: { contents: JSON.stringify({ ...payload, token }) }
   }));
 
-  assert.equal(post({ action: 'obtener_gastos_mensuales' }).status, 'success');
+  const report = post({ action: 'obtener_gastos_mensuales' });
+  assert.equal(report.status, 'success');
+  assert.equal(report.data.permisos.puedeEditarCostosReparacion, false);
   const denied = post({
     action: 'guardar_costo_reparacion',
     danoReparacion: 'DISPLAY',

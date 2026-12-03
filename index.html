@@ -153,7 +153,7 @@
                 </div>
                 <p id="dashboard-feedback" class="dashboard-feedback" role="status" hidden></p>
                 <div class="kpi-grid" aria-live="polite">
-                    <article class="kpi-card kpi-stock"><span>Unidades disponibles</span><strong id="kpi-unidades">—</strong><small>Existencias actuales</small></article>
+                    <article class="kpi-card kpi-stock"><span>Unidades disponibles</span><strong id="kpi-unidades">—</strong><small>Suma positiva por artículo; saldos negativos se revisan en auditoría</small></article>
                     <article class="kpi-card"><span>Referencias activas</span><strong id="kpi-articulos">—</strong><small>Artículos en catálogo</small></article>
                     <article class="kpi-card kpi-warning"><span>Stock bajo</span><strong id="kpi-stock-bajo">—</strong><small>Existencia positiva hasta el mínimo</small></article>
                     <article class="kpi-card kpi-danger"><span>Agotados</span><strong id="kpi-agotados">—</strong><small>Sin unidades disponibles</small></article>
@@ -454,25 +454,29 @@
                         <i class="fa-solid fa-file-excel" aria-hidden="true"></i>
                     </div>
                     <div class="reports-actions">
-                        <button type="button" class="btn-primary" data-report-download="completo"><i class="fa-solid fa-download"></i> Libro completo</button>
+                        <button type="button" class="btn-secondary" data-report-download="celulares"><i class="fa-solid fa-mobile-screen-button"></i> Equipos celulares</button>
                         <button type="button" class="btn-secondary" data-report-download="despachos-mensuales"><i class="fa-solid fa-calendar-days"></i> Unidades despachadas por mes</button>
                         <button type="button" class="btn-secondary" data-report-download="analitica"><i class="fa-solid fa-chart-line"></i> Análisis de inventario</button>
                         <button type="button" class="btn-secondary" data-report-download="inventario"><i class="fa-solid fa-boxes-stacked"></i> Inventario actual</button>
                         <button type="button" class="btn-secondary" data-report-download="movimientos"><i class="fa-solid fa-arrow-right-arrow-left"></i> Movimientos</button>
                         <button type="button" class="btn-secondary" data-report-download="solicitudes"><i class="fa-solid fa-clipboard-list"></i> Solicitudes</button>
-                        <button type="button" class="btn-secondary" data-report-download="celulares"><i class="fa-solid fa-mobile-screen-button"></i> Equipos celulares</button>
+                        <button type="button" class="btn-primary" data-report-download="completo"><i class="fa-solid fa-download"></i> Libro completo</button>
                     </div>
                     <p id="reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
-                    <p class="helper-text">El reporte mensual resume salidas confirmadas anteriores al mes en curso desde el primer movimiento disponible. No se pueden reconstruir meses anteriores al historial registrado.</p>
+                    <p class="helper-text">El stock base se calcula por artículo desde su saldo inicial y los movimientos anteriores al mes; no se suma a las salidas confirmadas. Los subtotales usan el costo actual del catálogo como referencia, no un costo histórico.</p>
                 </div>
                 <section id="monthly-expense-reports" class="dashboard-panel dashboard-insights-panel" aria-labelledby="monthly-expense-reports-title">
                     <div class="dashboard-panel-heading">
                         <div>
                             <h2 id="monthly-expense-reports-title">Gastos mensuales estimados</h2>
-                            <p>Costos de reparaciones CAPMOVIL y accesorios solicitados al proveedor.</p>
+                            <p>Entradas confirmadas y vidrios instalados por reparación, valorados por accesorio.</p>
                         </div>
+                        <a class="btn-secondary monthly-expense-config-link" href="#repair-cost-settings" hidden>Configurar tarifas de reparación</a>
                     </div>
-                    <p class="insights-method-note">Reparaciones: equipos enviados a CAPMOVIL × tarifa registrada para su daño, agrupados por fecha de envío. Accesorios: cantidad solicitada al proveedor × costo unitario guardado en la solicitud (si falta, se usa el costo actual del catálogo), agrupados por fecha de solicitud al proveedor. Son importes estimados, no pagos ni facturas.</p>
+                    <details class="monthly-expense-method">
+                        <summary>¿Cómo se calcula el gasto de accesorios?</summary>
+                        <p>Se incluyen las entradas de inventario confirmadas, asignadas al mes de su fecha. Las recepciones parciales se reparten entre meses según cada entrada y las unidades pendientes no se cuentan. Además, por cada celular reparado y devuelto en buen estado se estima un vidrio correspondiente; estos se identifican como vidrio por reparación y se suman al accesorio del catálogo que corresponda. Los accesorios se valoran con el costo actual del catálogo cuando existe. Los importes son estimados, no pagos ni facturas.</p>
+                    </details>
                     <div class="monthly-expense-controls">
                         <label>Mes
                             <select id="monthly-expense-month-filter" disabled><option value="">Cargando...</option></select>
@@ -480,52 +484,81 @@
                         <button type="button" class="btn-secondary" id="monthly-expense-refresh"><i class="fa-solid fa-rotate"></i> Actualizar gastos</button>
                     </div>
                     <p id="monthly-expense-feedback" class="insights-feedback" role="status" aria-live="polite">Cargando gastos...</p>
-                    <div class="monthly-expense-kpis">
-                        <article class="kpi-card kpi-economy"><span>Gasto estimado del mes</span><strong id="monthly-expense-total">$0</strong><small>Reparaciones y accesorios</small></article>
-                        <article class="kpi-card kpi-request"><span>Equipos enviados a reparación</span><strong id="monthly-expense-repair-units">0</strong><small id="monthly-expense-repair-total">Reparaciones: $0</small></article>
-                        <article class="kpi-card kpi-warning"><span>Accesorios solicitados al proveedor</span><strong id="monthly-expense-accessory-units">0</strong><small id="monthly-expense-accessory-total">Accesorios: $0</small></article>
+                    <div class="monthly-expense-kpis monthly-accessory-kpis">
+                        <article class="kpi-card kpi-economy"><span>Gasto estimado en accesorios</span><strong id="monthly-expense-total">$0</strong><small>Entradas y vidrios con costo registrado</small></article>
+                        <article class="kpi-card kpi-request"><span>Unidades recibidas y vidrios por reparación</span><strong id="monthly-expense-accessory-units">0</strong><small>En el mes seleccionado</small></article>
+                        <article class="kpi-card kpi-request"><span>Vidrios estimados por reparaciones</span><strong id="monthly-expense-repair-glass-units">0</strong><small>Uno por equipo reparado y devuelto</small></article>
+                        <article class="kpi-card kpi-warning"><span>Registros sin costo</span><strong id="monthly-expense-missing-units">0</strong><small>No incluidos en el total</small></article>
+                        <article class="kpi-card kpi-request" hidden><span>Equipos devueltos de CAPMOVIL</span><strong id="monthly-expense-repair-units">0</strong><small id="monthly-expense-repair-total">Reparaciones: $0</small></article>
                     </div>
-                    <div class="monthly-expense-chart-grid">
+                    <div class="monthly-expense-chart-grid monthly-accessory-chart-grid">
                         <article class="dashboard-panel monthly-expense-chart-panel">
-                            <h3>Gastos mensuales: reparaciones y accesorios</h3>
+                            <h3>Gastos mensuales en accesorios</h3>
                             <div id="monthly-expense-chart" class="monthly-expense-chart"></div>
                         </article>
                         <article class="dashboard-panel monthly-expense-chart-panel">
-                            <h3>Detalle por daño o accesorio</h3>
+                            <h3>Gasto por accesorio</h3>
                             <div id="monthly-expense-details-chart" class="monthly-expense-chart"></div>
                         </article>
                     </div>
                     <div class="monthly-expense-table-wrap">
-                        <h3>Detalle del mes seleccionado</h3>
+                        <div class="monthly-expense-table-heading">
+                            <h3 id="monthly-expense-table-title">Accesorios · mes seleccionado</h3>
+                            <div class="monthly-expense-table-tools">
+                                <div class="monthly-expense-origin-control">
+                                    <label for="monthly-expense-origin-filter">Filtrar origen</label>
+                                    <select id="monthly-expense-origin-filter" onchange="window.filtrarGastosPorOrigen()" disabled>
+                                        <option value="">Todos los orígenes</option>
+                                    </select>
+                                </div>
+                                <div class="monthly-expense-table-actions">
+                                    <span id="monthly-expense-filter-total" class="monthly-expense-filter-total" role="status" aria-live="polite">Total: $0 · 0 unidades</span>
+                                    <button type="button" class="btn-primary monthly-expense-export" id="monthly-expense-export" aria-label="Exportar tabla" title="Exportar tabla" disabled><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Exportar</button>
+                                </div>
+                            </div>
+                        </div>
                         <div class="catalog-table-wrap">
-                            <table class="insight-table">
-                                <thead><tr><th>Tipo</th><th>Daño / accesorio</th><th>Unidades</th><th>Costo unitario promedio</th><th>Gasto estimado</th><th>Fecha base</th><th>Origen del costo</th></tr></thead>
-                                <tbody id="monthly-expense-table-body"><tr><td colspan="7" class="insight-empty">Cargando gastos del inventario y solicitudes.</td></tr></tbody>
+                            <table class="catalog-table insight-table monthly-expense-table">
+                                <thead><tr><th>SKU</th><th>Accesorio</th><th>Unidades</th><th>Origen de unidades</th><th>Costo actual catálogo</th><th>Subtotal estimado</th><th>Origen del costo</th><th>Justificación</th></tr></thead>
+                                <tbody id="monthly-expense-table-body"><tr><td colspan="8" class="insight-empty">Cargando gastos del inventario y reparaciones.</td></tr></tbody>
                             </table>
                         </div>
                     </div>
-                    <p id="monthly-expense-missing-costs" class="insights-feedback"></p>
-                    <section class="dashboard-panel monthly-expense-chart-panel" data-admin-only hidden>
+                    <div id="monthly-expense-missing-costs" class="insights-feedback" role="status" aria-live="polite"></div>
+                    <section id="repair-cost-settings" class="dashboard-panel repair-cost-settings" hidden aria-hidden="true">
                         <div class="dashboard-panel-heading">
                             <div>
-                                <h3>Tarifas de reparación por daño</h3>
-                                <p>La tarifa se multiplica por cada equipo enviado a CAPMOVIL con ese daño.</p>
+                                <p class="dashboard-eyebrow">CONFIGURACIÓN</p>
+                                <h3>Tarifas de reparación</h3>
+                                <p>Registra el valor por equipo para cada tipo de daño. Al guardar o editar una tarifa se recalculan también los meses anteriores; son estimaciones, no facturas.</p>
                             </div>
                         </div>
-                        <form id="repair-cost-form" class="monthly-expense-controls">
-                            <label>Daño / reparación
-                                <input id="repair-cost-damage" type="text" maxlength="500" required placeholder="Ej. DISPLAY">
+                        <p id="repair-cost-permission-note" class="repair-cost-permission-note" role="status">Solo administradores pueden crear o modificar tarifas.</p>
+                        <form id="repair-cost-form" class="repair-cost-form" hidden>
+                            <label>Tipo de daño
+                                <input id="repair-cost-damage" type="text" list="repair-damage-options" maxlength="500" required placeholder="Selecciona o escribe el daño">
+                                <datalist id="repair-damage-options">
+                                    <option value="NO ENCIENDE"></option>
+                                    <option value="Sensor"></option>
+                                    <option value="Microfondo"></option>
+                                    <option value="Bocinas"></option>
+                                    <option value="Tapa trasera"></option>
+                                </datalist>
                             </label>
-                            <label>Costo por equipo (COP)
-                                <input id="repair-cost-amount" type="number" min="1" max="1000000000" step="1" required>
+                            <label>Tarifa por equipo (COP)
+                                <input id="repair-cost-amount" type="number" min="1" max="1000000000" step="1" required placeholder="Ej. 150000">
                             </label>
-                            <button type="submit" class="btn-primary">Guardar tarifa</button>
+                            <button type="submit" class="btn-primary"><i class="fa-solid fa-floppy-disk"></i> Guardar tarifa</button>
+                            <button type="button" class="btn-secondary" id="repair-cost-cancel" hidden>Cancelar edición</button>
                         </form>
-                        <div class="catalog-table-wrap">
-                            <table class="insight-table">
-                                <thead><tr><th>Daño / reparación</th><th>Costo unitario</th><th>Equipos históricos</th><th>Acción</th></tr></thead>
-                                <tbody id="repair-cost-table-body"><tr><td colspan="4" class="insight-empty">Cargando tarifas...</td></tr></tbody>
-                            </table>
+                        <div class="repair-cost-table-wrap">
+                            <h4>Tarifas y reparaciones devueltas</h4>
+                            <div class="catalog-table-wrap">
+                                <table class="insight-table repair-cost-table">
+                                    <thead><tr><th>Daño / reparación</th><th>Tarifa por equipo</th><th>Equipos devueltos</th><th>Acción</th></tr></thead>
+                                    <tbody id="repair-cost-table-body"><tr><td colspan="4" class="insight-empty">Cargando tarifas...</td></tr></tbody>
+                                </table>
+                            </div>
                         </div>
                     </section>
                 </section>

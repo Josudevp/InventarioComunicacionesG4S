@@ -89,21 +89,32 @@ export function createMonthlyDispatchWorkbook(report, XLSX) {
     month.mes,
     month.unidades,
     month.referencias,
-    month.salidas
+    month.salidas,
+    month.stockBaseInicial ?? 'No disponible',
+    month.valorEstimadoDespachos,
+    month.unidadesSinCosto
   ]);
   XLSX.utils.book_append_sheet(workbook, createStyledTable(XLSX, {
     title: 'Unidades despachadas por mes',
-    subtitle: `${report.totalUnits.toLocaleString('es-CO')} unidades despachadas · meses completos anteriores`,
-    headers: ['Mes', 'Unidades despachadas', 'Referencias', 'Registros de salida'],
+    subtitle: `${report.totalUnits.toLocaleString('es-CO')} unidades despachadas · el stock base es informativo y no se suma · costo estimado usa el catálogo actual`,
+    headers: ['Mes', 'Unidades despachadas', 'Referencias', 'Registros de salida', 'Stock base al inicio', 'Costo estimado conocido (COP)', 'Unidades sin costo'],
     rows: monthRows,
-    widths: [26, 25, 16, 24],
-    numericColumns: [1, 2, 3]
+    widths: [24, 22, 14, 21, 22, 30, 20],
+    numericColumns: [1, 2, 3, 4, 5, 6]
   }), 'Resumen mensual');
 
   for (const month of report.months) {
     const accessories = report.byAccessory
       .filter(item => item.monthKey === month.monthKey)
-      .map(item => [item.idArticulo, item.descripcion, item.unidades, item.salidas]);
+      .map(item => [
+        item.idArticulo,
+        item.descripcion,
+        item.stockBaseInicial ?? 'No disponible',
+        item.unidades,
+        item.salidas,
+        item.costoUnitarioCatalogo ?? 'Sin costo',
+        item.valorEstimado ?? 'Pendiente de valoración'
+      ]);
     const details = report.details
       .filter(item => item.monthKey === month.monthKey)
       .map(item => [
@@ -111,6 +122,8 @@ export function createMonthlyDispatchWorkbook(report, XLSX) {
         item.idArticulo,
         item.descripcion,
         item.quantity,
+        item.costoUnitarioCatalogo ?? 'Sin costo',
+        item.valorEstimado ?? 'Pendiente de valoración',
         item.clienteProveedor,
         item.regional,
         item.entregadoA,
@@ -120,10 +133,10 @@ export function createMonthlyDispatchWorkbook(report, XLSX) {
     const worksheet = createStyledTable(XLSX, {
       title: `Despachos de accesorios · ${month.mes}`,
       subtitle: `${month.unidades.toLocaleString('es-CO')} unidades · ${month.referencias} referencias · ${month.salidas} registros`,
-      headers: ['SKU', 'Descripción', 'Unidades despachadas', 'Registros de salida'],
+      headers: ['SKU', 'Descripción', 'Stock base al inicio', 'Unidades despachadas', 'Registros de salida', 'Costo unitario actual catálogo (COP)', 'Subtotal estimado (COP)'],
       rows: accessories,
-      widths: [20, 34, 24, 22],
-      numericColumns: [2, 3]
+      widths: [18, 30, 22, 22, 20, 34, 28],
+      numericColumns: [2, 3, 4, 5, 6]
     });
     const detailsTitleRow = accessories.length + 6;
     const detailsHeaderRow = detailsTitleRow + 1;
@@ -132,6 +145,8 @@ export function createMonthlyDispatchWorkbook(report, XLSX) {
       'SKU',
       'Descripción',
       'Unidades',
+      'Costo unitario actual catálogo (COP)',
+      'Subtotal estimado (COP)',
       'Cliente',
       'Regional',
       'Entregado a',
@@ -180,14 +195,14 @@ export function createMonthlyDispatchWorkbook(report, XLSX) {
             fgColor: { rgb: rowIndex % 2 ? colors.stripe : colors.white }
           },
           font: { color: { rgb: colors.ink }, sz: 10 },
-          alignment: { vertical: 'center', horizontal: column === 3 ? 'right' : 'left' },
+          alignment: { vertical: 'center', horizontal: [3, 4, 5].includes(column) ? 'right' : 'left', wrapText: true },
           border: bodyBorder
         };
         if (column === 0 && value) cell.z = 'dd/mm/yyyy hh:mm';
-        if (column === 3) cell.z = '#,##0';
+        if ([3, 4, 5].includes(column) && typeof value === 'number') cell.z = '#,##0';
       });
     });
-    worksheet['!cols'] = [22, 20, 34, 16, 24, 20, 25, 24, 30].map(wch => ({ wch }));
+    worksheet['!cols'] = [22, 18, 30, 16, 30, 26, 24, 20, 25, 24, 30].map(wch => ({ wch }));
 
     const sheetName = formatMonthName(month.monthKey);
     XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);

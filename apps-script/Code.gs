@@ -343,6 +343,9 @@ function getCatalog_(session) {
       categoria: clean_(rows[i][1], 100),
       descripcion: clean_(rows[i][2], 200),
       stockActual: number_(ledger.balances[clean_(rows[i][0], 100)]),
+      stockInicial: rows[i][3] === "" || rows[i][3] == null || !isFinite(Number(rows[i][3]))
+        ? null
+        : number_(rows[i][3]),
       stockMinimo: number_(rows[i][7]),
       costoUnitario: number_(rows[i][CONFIG.inventoryCostColumn - 1]),
       fotoUrl: clean_(rows[i][8], 500),
@@ -1002,7 +1005,7 @@ function getDashboard_(session, options) {
     var stock = number_(ledger.balances[clean_(inventoryRows[i][0], 100)]);
     var minimum = number_(inventoryRows[i][7]);
     var active = String(inventoryRows[i][9]).toLowerCase() !== "false";
-    metrics.unidades += stock;
+    metrics.unidades += Math.max(stock, 0);
     if (!active) continue;
     metrics.articulos++;
     if (stock <= 0) metrics.agotados++;
@@ -1819,6 +1822,7 @@ function getMonthlyExpenses_(session) {
   var months = Object.create(null);
   var detail = Object.create(null);
   var damageCounts = Object.create(null);
+  var accessoriesWithoutCost = Object.create(null);
   function getMonth(monthKey) {
     if (!months[monthKey]) {
       months[monthKey] = {
@@ -1828,35 +1832,89 @@ function getMonthlyExpenses_(session) {
         total: 0,
         reparacionesUnidades: 0,
         accesoriosUnidades: 0,
+        vidriosPorReparacionUnidades: 0,
         reparacionesSinCosto: 0,
         accesoriosSinCosto: 0
       };
     }
     return months[monthKey];
   }
-  function addDetail(monthKey, category, reference, quantity, amount, missingCost, costSource) {
-    var key = [monthKey, category, reference].join("\u0000");
+  function addDetail(monthKey, category, reference, sku, quantity, unitCost, costSource, expenseOrigin) {
+    var key = [
+      monthKey, category, reference, sku, unitCost == null ? "" : unitCost, costSource, expenseOrigin || ""
+    ].join("\u0000");
     if (!detail[key]) {
       detail[key] = {
         periodo: monthKey,
         categoria: category,
         referencia: reference,
+        idArticulo: sku,
+        origenGasto: expenseOrigin || "",
+        movimientosContabilizados: [],
         cantidad: 0,
         valorTotal: 0,
         lineasSinCosto: 0,
+        cantidadSinCosto: 0,
+        costoUnitario: unitCost,
         fuentesCosto: Object.create(null)
       };
     }
     var item = detail[key];
     item.cantidad += quantity;
-    item.valorTotal += amount;
-    if (missingCost) item.lineasSinCosto++;
+    if (unitCost > 0) item.valorTotal += quantity * unitCost;
+    else {
+      item.lineasSinCosto++;
+      item.cantidadSinCosto += quantity;
+    }
     if (costSource) item.fuentesCosto[costSource] = true;
     return item;
   }
 
+  var equipmentRows = equipmentSheet_().getDataRange().getValues();
+  var equipmentById = Object.create(null);
+  for (var equipmentIndex = 1; equipmentIndex < equipmentRows.length; equipmentIndex++) {
+    var equipmentId = clean_(equipmentRows[equipmentIndex][0], 100);
+    if (!equipmentId) continue;
+    equipmentById[equipmentId] = {
+      modelo: clean_(equipmentRows[equipmentIndex][2], 100)
+    };
+  }
+
   var repairRows = capRepairSheet_().getDataRange().getValues();
-  var repairDispatchKeys = Object.create(null);
+  var repairRowsByEquipment = Object.create(null);
+  for (var repairIndex = 1; repairIndex < repairRows.length; repairIndex++) {
+    var repairRow = repairRows[repairIndex];
+    var repairEquipmentId = clean_(repairRow[8], 100);
+    if (!repairEquipmentId) continue;
+    if (!repairRowsByEquipment[repairEquipmentId]) repairRowsByEquipment[repairEquipmentId] = [];
+    repairRowsByEquipment[repairEquipmentId].push({
+      fechaRegistro: monthlyExpenseDateKey_(repairRow[1]),
+      fechaEnvio: monthlyExpenseDateKey_(repairRow[2]),
+      danoReparacion: clean_(repairRow[11], 500)
+    });
+  }
+  function fallbackRepairReason(equipmentId, sentDate) {
+    var rows = repairRowsByEquipment[equipmentId] || [];
+    var matchingRows = rows.filter(function(row) {
+      return row.danoReparacion && (row.fechaRegistro === sentDate || row.fechaEnvio === sentDate);
+    });
+    if (!matchingRows.length) {
+      matchingRows = rows.filter(function(row) {
+        return row.danoReparacion && row.fechaRegistro && row.fechaRegistro <= sentDate;
+      }).sort(function(first, second) {
+        return second.fechaRegistro.localeCompare(first.fechaRegistro);
+      }).slice(0, 1);
+    }
+    if (!matchingRows.length) {
+      var uniqueReasons = Object.create(null);
+      rows.forEach(function(row) {
+        if (row.danoReparacion) uniqueReasons[normalizedRepairReason_(row.danoReparacion)] = row.danoReparacion;
+      });
+      var keys = Object.keys(uniqueReasons);
+      if (keys.length === 1) return uniqueReasons[keys[0]];
+    }
+    return matchingRows.length ? matchingRows[0].danoReparacion : "Daño no especificado";
+  }
   function recordRepairExpense(monthKey, reason) {
     if (!monthKey) return;
     var reasonKey = normalizedRepairReason_(reason);
@@ -1869,68 +1927,331 @@ function getMonthlyExpenses_(session) {
     } else {
       repairMonthData.reparacionesSinCosto++;
     }
-    addDetail(monthKey, "reparacion", reason, 1, unitRepairCost, unitRepairCost <= 0, "tarifa_dano");
-    if (!damageCounts[reasonKey]) damageCounts[reasonKey] = { danoReparacion: reason, equiposEnviados: 0 };
-    damageCounts[reasonKey].equiposEnviados++;
+    addDetail(
+      monthKey,
+      "reparacion",
+      reason,
+      "",
+      1,
+      unitRepairCost > 0 ? unitRepairCost : null,
+      unitRepairCost > 0 ? "tarifa_dano" : ""
+    );
+    if (!damageCounts[reasonKey]) damageCounts[reasonKey] = { danoReparacion: reason, equiposDevueltos: 0 };
+    damageCounts[reasonKey].equiposDevueltos++;
   }
 
-  for (var repairIndex = 1; repairIndex < repairRows.length; repairIndex++) {
-    var repairRow = repairRows[repairIndex];
-    var repairMonth = monthlyExpenseMonth_(repairRow[2]);
-    var repairReason = clean_(repairRow[11], 500) || "Daño no especificado";
-    if (!repairMonth) continue;
-    var equipmentId = clean_(repairRow[8], 100);
-    var createdDate = monthlyExpenseDateKey_(repairRow[1]);
-    if (equipmentId && createdDate) repairDispatchKeys[equipmentId + "|" + createdDate] = true;
-    recordRepairExpense(repairMonth, repairReason);
-  }
   var equipmentHistoryRows = equipmentHistorySheet_().getDataRange().getValues();
-  for (var historyIndex = 1; historyIndex < equipmentHistoryRows.length; historyIndex++) {
-    var historyRow = equipmentHistoryRows[historyIndex];
-    if (canonicalEquipmentStatus_(historyRow[6]) !== "Enviados CAP") continue;
-    var historyDate = monthlyExpenseDateKey_(historyRow[1]);
-    var historyEquipmentId = clean_(historyRow[2], 100);
-    if (!historyDate || !historyEquipmentId || repairDispatchKeys[historyEquipmentId + "|" + historyDate]) continue;
-    recordRepairExpense(historyDate.slice(0, 7), clean_(historyRow[8], 500) || "Daño no especificado");
-  }
+  var openRepairCycles = Object.create(null);
+  var repairedEquipmentReturns = [];
+  var returnStates = ["Disponible", "Dañado", "Despachado a puesto"];
+  chronologicalEquipmentHistory_(equipmentHistoryRows).forEach(function(event) {
+    var historyRow = event.row;
+    var equipmentId = clean_(historyRow[2], 100);
+    var nextStatus = canonicalEquipmentStatus_(historyRow[6]);
+    var eventDate = monthlyExpenseDateKey_(event.date);
+    if (!equipmentId || !eventDate) return;
+    if (nextStatus === "Enviados CAP") {
+      if (!openRepairCycles[equipmentId]) {
+        var equipment = equipmentById[equipmentId] || {};
+        openRepairCycles[equipmentId] = {
+          fechaEnvio: eventDate,
+          danoReparacion: clean_(historyRow[8], 500) || fallbackRepairReason(equipmentId, eventDate),
+          modelo: clean_(historyRow[4], 100) || equipment.modelo
+        };
+      }
+      return;
+    }
+    var openCycle = openRepairCycles[equipmentId];
+    if (!openCycle) return;
+    if (returnStates.indexOf(nextStatus) >= 0 && eventDate >= openCycle.fechaEnvio) {
+      recordRepairExpense(eventDate.slice(0, 7), openCycle.danoReparacion);
+      if (["Disponible", "Despachado a puesto"].indexOf(nextStatus) >= 0) {
+        repairedEquipmentReturns.push({
+          equipo: equipmentId,
+          modelo: openCycle.modelo,
+          mes: eventDate.slice(0, 7),
+          fecha: eventDate
+        });
+      }
+      delete openRepairCycles[equipmentId];
+    } else if (isFinalDispositionText_(nextStatus)) {
+      delete openRepairCycles[equipmentId];
+    }
+  });
 
   var catalogRows = inventorySheet_().getDataRange().getValues();
   var catalogCosts = Object.create(null);
+  var catalogDescriptions = Object.create(null);
   for (var catalogIndex = 1; catalogIndex < catalogRows.length; catalogIndex++) {
     var sku = clean_(catalogRows[catalogIndex][0], 100);
-    if (sku) catalogCosts[sku] = number_(catalogRows[catalogIndex][CONFIG.inventoryCostColumn - 1]);
+    if (sku) {
+      catalogCosts[sku] = number_(catalogRows[catalogIndex][CONFIG.inventoryCostColumn - 1]);
+      catalogDescriptions[sku] = clean_(catalogRows[catalogIndex][2], 200) || sku;
+    }
   }
 
+  function modelCodes_(value) {
+    var text = String(value || "").toUpperCase();
+    var pattern = /\b([GE])[\s-]?(\d{2})\b/g;
+    var codes = [];
+    var match;
+    while ((match = pattern.exec(text)) !== null) codes.push(match[1] + match[2]);
+    return codes;
+  }
+  function glassAccessoryForModel_(modelCode) {
+    var candidates = [];
+    for (var catalogIndex = 1; catalogIndex < catalogRows.length; catalogIndex++) {
+      var row = catalogRows[catalogIndex];
+      var itemSku = clean_(row[0], 100);
+      var category = clean_(row[1], 100);
+      var description = clean_(row[2], 200);
+      if (!itemSku || !(/vidrio|templad/i.test(category + " " + description) ||
+          itemSku.toUpperCase().indexOf("VID-") === 0)) continue;
+      var codes = modelCodes_(itemSku + " " + category + " " + description);
+      if (codes.indexOf(modelCode) >= 0) {
+        candidates.push({ idArticulo: itemSku, descripcion: description || itemSku });
+      }
+    }
+    var exactItem = candidates.filter(function(item) {
+      return item.idArticulo.toUpperCase() === "VID-" + modelCode;
+    })[0];
+    if (exactItem) return exactItem;
+    if (candidates.length === 1) return candidates[0];
+    if (["G22", "G23", "G24"].indexOf(modelCode) >= 0) {
+      var sharedGlass = catalogRows.slice(1).filter(function(row) {
+        var itemSku = clean_(row[0], 100);
+        var category = clean_(row[1], 100);
+        var description = clean_(row[2], 200);
+        return itemSku && (/vidrio|templad/i.test(category + " " + description) ||
+          itemSku.toUpperCase().indexOf("VID-") === 0) &&
+          modelCodes_(itemSku + " " + category + " " + description)
+            .some(function(code) { return ["G22", "G23", "G24"].indexOf(code) >= 0; });
+      });
+      var canonicalSharedGlass = sharedGlass.filter(function(row) {
+        return clean_(row[0], 100).toUpperCase() === "VID-G22";
+      })[0];
+      if (canonicalSharedGlass) {
+        return {
+          idArticulo: clean_(canonicalSharedGlass[0], 100),
+          descripcion: clean_(canonicalSharedGlass[2], 200) || clean_(canonicalSharedGlass[0], 100)
+        };
+      }
+      if (sharedGlass.length === 1) {
+        return {
+          idArticulo: clean_(sharedGlass[0][0], 100),
+          descripcion: clean_(sharedGlass[0][2], 200) || clean_(sharedGlass[0][0], 100)
+        };
+      }
+    }
+    return {
+      idArticulo: "",
+      descripcion: modelCode ? "Vidrio " + modelCode : "Vidrio de modelo no identificado"
+    };
+  }
+
+  var requestsById = Object.create(null);
+  var receiptRequestIdsByReason = Object.create(null);
   var requestRows = requestSheet_().getDataRange().getValues();
   for (var requestIndex = 1; requestIndex < requestRows.length; requestIndex++) {
     var requestRow = requestRows[requestIndex];
-    if (clean_(requestRow[9], 40) === "Anulada") continue;
-    var supplierMonth = monthlyExpenseMonth_(requestRow[11]);
-    if (!supplierMonth) continue;
-    var supplierQuantity = requestSupplierQuantity_(requestRow);
-    if (supplierQuantity <= 0) continue;
+    var requestId = clean_(requestRow[0], 100);
+    if (!requestId) continue;
+    if (!requestsById[requestId]) {
+      requestsById[requestId] = {
+        fechaRecepcion: requestRow[12],
+        estado: clean_(requestRow[9], 40),
+        itemsBySku: Object.create(null),
+        rows: [],
+        hasReceiptMovement: false
+      };
+      receiptRequestIdsByReason["Recepcion parcial de solicitud " + requestId] = requestId;
+      receiptRequestIdsByReason["Recepcion de solicitud " + requestId] = requestId;
+    }
+    requestsById[requestId].rows.push(requestRow);
     var itemSku = clean_(requestRow[6], 100);
-    var snapshotCost = number_(requestRow[19]);
-    var unitAccessoryCost = snapshotCost > 0 ? snapshotCost : number_(catalogCosts[itemSku]);
-    var accessoryName = clean_(requestRow[7], 200) || itemSku || "Accesorio sin referencia";
-    var accessoryMonthData = getMonth(supplierMonth);
-    accessoryMonthData.accesoriosUnidades += supplierQuantity;
+    if (itemSku && !requestsById[requestId].itemsBySku[itemSku]) {
+      requestsById[requestId].itemsBySku[itemSku] =
+        clean_(requestRow[7], 200) || itemSku || "Accesorio sin referencia";
+    }
+  }
+
+  var missingAccessorySources = Object.create(null);
+  var missingAccessoryMonthSources = Object.create(null);
+  function recordAccessoryExpense(sourceId, monthKey, itemSku, accessoryName, quantity, expenseOrigin, movementEvidence) {
+    if (!monthKey || (!itemSku && !accessoryName) || !Number.isInteger(quantity) || quantity <= 0) return;
+    var unitAccessoryCost = number_(catalogCosts[itemSku]);
+    var accessoryMonthData = getMonth(monthKey);
+    accessoryMonthData.accesoriosUnidades += quantity;
+    if (expenseOrigin === "Vidrio por reparación") {
+      accessoryMonthData.vidriosPorReparacionUnidades += quantity;
+    }
     if (unitAccessoryCost > 0) {
-      var accessoryAmount = supplierQuantity * unitAccessoryCost;
+      var accessoryAmount = quantity * unitAccessoryCost;
       accessoryMonthData.accesorios += accessoryAmount;
       accessoryMonthData.total += accessoryAmount;
     } else {
-      accessoryMonthData.accesoriosSinCosto++;
+      var missingKey = itemSku || accessoryName;
+      var missingAccessoryKey = monthKey + "|" + missingKey;
+      if (!accessoriesWithoutCost[missingAccessoryKey]) {
+        accessoriesWithoutCost[missingAccessoryKey] = {
+          periodo: monthKey,
+          idArticulo: itemSku,
+          referencia: accessoryName,
+          unidades: 0,
+          solicitudes: 0
+        };
+      }
+      accessoriesWithoutCost[missingAccessoryKey].unidades += quantity;
+      var sourceSkuKey = monthKey + "|" + sourceId + "|" + missingKey;
+      if (!missingAccessorySources[sourceSkuKey]) {
+        missingAccessorySources[sourceSkuKey] = true;
+        accessoriesWithoutCost[missingAccessoryKey].solicitudes++;
+      }
+      var monthSourceKey = monthKey + "|" + sourceId;
+      if (!missingAccessoryMonthSources[monthSourceKey]) {
+        missingAccessoryMonthSources[monthSourceKey] = true;
+        accessoryMonthData.accesoriosSinCosto++;
+      }
     }
-    addDetail(
-      supplierMonth,
+    var detailItem = addDetail(
+      monthKey,
       "accesorio",
       accessoryName,
-      supplierQuantity,
-      supplierQuantity * unitAccessoryCost,
-      unitAccessoryCost <= 0,
-      snapshotCost > 0 ? "snapshot_solicitud" : unitAccessoryCost > 0 ? "catalogo_actual" : ""
+      itemSku,
+      quantity,
+      unitAccessoryCost > 0 ? unitAccessoryCost : null,
+      unitAccessoryCost > 0 ? "catalogo_actual" : "",
+      expenseOrigin
     );
+    if (movementEvidence) detailItem.movimientosContabilizados.push(movementEvidence);
+  }
+
+  repairedEquipmentReturns.forEach(function(equipmentReturn) {
+    var modelCode = modelCodes_(equipmentReturn.modelo)[0] || "";
+    var glass = glassAccessoryForModel_(modelCode);
+    recordAccessoryExpense(
+      "reparacion:" + equipmentReturn.equipo + ":" + equipmentReturn.fecha,
+      equipmentReturn.mes,
+      glass.idArticulo,
+      glass.descripcion,
+      1,
+      "Vidrio por reparación",
+      {
+        idTransaccion: "CAPMOVIL",
+        fecha: equipmentReturn.fecha,
+        tipoMovimiento: "Retorno CAPMOVIL",
+        cantidad: 1,
+        registradoPor: "",
+        tercero: "CAPMOVIL",
+        entregadoA: "",
+        regional: "",
+        estado: "Confirmado",
+        motivo: "Vidrio estimado por equipo reparado y devuelto"
+      }
+    );
+  });
+
+  var movementRows = movementSheet_().getDataRange().getValues();
+  for (var movementIndex = 1; movementIndex < movementRows.length; movementIndex++) {
+    var movementRow = movementRows[movementIndex];
+    var receiptRequestId = receiptRequestIdsByReason[clean_(movementRow[11], 500)];
+    var receiptRequest = requestsById[receiptRequestId];
+    if (receiptRequest) receiptRequest.hasReceiptMovement = true;
+    if (clean_(movementRow[3], 30) !== "Entrada" || clean_(movementRow[9], 30) !== "Confirmado") continue;
+    var receiptMonth = monthlyExpenseMonth_(movementRow[1]);
+    var receiptSku = clean_(movementRow[2], 100);
+    var receiptQuantity = Number(movementRow[4]);
+    if (!receiptMonth || !receiptSku || !Number.isInteger(receiptQuantity) || receiptQuantity <= 0) continue;
+    var receiptTransactionId = clean_(movementRow[0], 100);
+    var expenseSourceId = receiptRequestId || receiptTransactionId || "entrada:" + movementIndex;
+    var receiptProvider = clean_(movementRow[7], 150);
+    recordAccessoryExpense(
+      expenseSourceId,
+      receiptMonth,
+      receiptSku,
+      receiptRequest
+        ? receiptRequest.itemsBySku[receiptSku] || catalogDescriptions[receiptSku] || receiptSku
+        : catalogDescriptions[receiptSku] || receiptSku,
+      receiptQuantity,
+      receiptProvider ? "Entrada · " + receiptProvider : "Entrada de inventario",
+      {
+        idTransaccion: receiptTransactionId,
+        fecha: movementRow[1],
+        tipoMovimiento: clean_(movementRow[3], 30),
+        cantidad: receiptQuantity,
+        registradoPor: clean_(movementRow[5], 100),
+        tercero: receiptProvider,
+        entregadoA: clean_(movementRow[6], 150),
+        regional: clean_(movementRow[8], 100),
+        estado: clean_(movementRow[9], 30) || "Confirmado",
+        motivo: clean_(movementRow[11], 200)
+      }
+    );
+  }
+
+  Object.keys(requestsById).forEach(function(requestId) {
+    var request = requestsById[requestId];
+    if (request.hasReceiptMovement ||
+        ["Recibida", "Entregada", "Cerrada"].indexOf(request.estado) < 0) return;
+    var receiptMonth = monthlyExpenseMonth_(request.fechaRecepcion);
+    if (!receiptMonth) return;
+    request.rows.forEach(function(requestRow) {
+      var itemSku = clean_(requestRow[6], 100);
+      recordAccessoryExpense(
+        requestId,
+        receiptMonth,
+        itemSku,
+        request.itemsBySku[itemSku] || itemSku,
+        requestSupplierReceivedQuantity_(requestRow),
+        "Recepción histórica",
+        {
+          idTransaccion: requestId,
+          fecha: request.fechaRecepcion,
+          tipoMovimiento: "Recepción histórica",
+          cantidad: requestSupplierReceivedQuantity_(requestRow),
+          registradoPor: "",
+          tercero: clean_(requestRow[10], 150),
+          entregadoA: "",
+          regional: clean_(requestRow[4], 100),
+          estado: request.estado,
+          motivo: "Solicitud recibida sin movimiento histórico vinculado"
+        }
+      );
+    });
+  });
+
+  var outgoingMovementsByMonthAndSku = Object.create(null);
+  for (var usageIndex = 1; usageIndex < movementRows.length; usageIndex++) {
+    var usageRow = movementRows[usageIndex];
+    if (clean_(usageRow[9], 30) !== "Confirmado") continue;
+    var usageType = clean_(usageRow[3], 30);
+    if (movementEffect_(usageType) >= 0) continue;
+    var usageMonth = monthlyExpenseMonth_(usageRow[1]);
+    var usageSku = clean_(usageRow[2], 100);
+    if (!usageMonth || !usageSku) continue;
+    var usageKey = usageMonth + "|" + usageSku;
+    if (!outgoingMovementsByMonthAndSku[usageKey]) outgoingMovementsByMonthAndSku[usageKey] = [];
+    var usageReason = clean_(usageRow[11], 200);
+    var usageDestination = /backup|reserva/i.test(usageReason) ? "Backup / reserva"
+      : usageType === "Salida"
+        ? clean_(usageRow[7], 150) ? "Cliente" : "Salida sin cliente registrado"
+      : usageType === "Devolucion" ? "Devolución a proveedor"
+      : usageType === "Baja por daño" ? "Baja por daño"
+      : usageType;
+    outgoingMovementsByMonthAndSku[usageKey].push({
+      idTransaccion: clean_(usageRow[0], 100),
+      fecha: usageRow[1],
+      tipoMovimiento: usageType,
+      cantidad: number_(usageRow[4]),
+      registradoPor: clean_(usageRow[5], 100),
+      tercero: clean_(usageRow[7], 150),
+      entregadoA: clean_(usageRow[6], 150),
+      regional: clean_(usageRow[8], 100),
+      estado: clean_(usageRow[9], 30),
+      motivo: usageReason,
+      destino: usageDestination,
+      esContextual: true
+    });
   }
 
   var monthData = Object.keys(months).sort().map(function(key) {
@@ -1948,10 +2269,16 @@ function getMonthlyExpenses_(session) {
       periodo: item.periodo,
       categoria: item.categoria,
       referencia: item.referencia,
+      idArticulo: item.idArticulo,
+      origenGasto: item.origenGasto,
+      movimientosContabilizados: item.movimientosContabilizados,
+      movimientosRelacionados: outgoingMovementsByMonthAndSku[item.periodo + "|" + item.idArticulo] || [],
       cantidad: item.cantidad,
       valorTotal: Math.round(item.valorTotal * 100) / 100,
-      costoUnitarioPromedio: item.cantidad ? Math.round(item.valorTotal / item.cantidad * 100) / 100 : 0,
+      costoUnitario: item.costoUnitario == null ? null : Math.round(item.costoUnitario * 100) / 100,
+      costoUnitarioPromedio: item.costoUnitario == null ? null : Math.round(item.costoUnitario * 100) / 100,
       lineasSinCosto: item.lineasSinCosto,
+      cantidadSinCosto: item.cantidadSinCosto,
       fuenteCosto: sources.length === 1 ? sources[0] : sources.length ? "mixta" : ""
     };
   }).sort(function(first, second) {
@@ -1964,7 +2291,7 @@ function getMonthlyExpenses_(session) {
     return {
       danoReparacion: damageCounts[key].danoReparacion,
       costoUnitario: configured ? configured.costoUnitario : 0,
-      equiposEnviados: damageCounts[key].equiposEnviados
+      equiposDevueltos: damageCounts[key].equiposDevueltos
     };
   });
   Object.keys(repairCostByName).forEach(function(key) {
@@ -1972,7 +2299,7 @@ function getMonthlyExpenses_(session) {
     damageData.push({
       danoReparacion: repairCostByName[key].danoReparacion,
       costoUnitario: repairCostByName[key].costoUnitario,
-      equiposEnviados: 0
+      equiposDevueltos: 0
     });
   });
   damageData.sort(function(first, second) {
@@ -1984,6 +2311,11 @@ function getMonthlyExpenses_(session) {
     data: {
       meses: monthData,
       detalle: detailData,
+      accesoriosSinCosto: Object.keys(accessoriesWithoutCost).map(function(key) {
+        return accessoriesWithoutCost[key];
+      }).sort(function(first, second) {
+        return first.periodo.localeCompare(second.periodo) || first.idArticulo.localeCompare(second.idArticulo);
+      }),
       costosReparacion: damageData,
       permisos: { puedeEditarCostosReparacion: isAdmin_(session) }
     }

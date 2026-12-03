@@ -4,9 +4,10 @@
 
 El reporte usa los datos operativos existentes en la aplicación, no una importación manual de liquidaciones:
 
-- **Reparaciones CAPMOVIL:** cada equipo del historial de salidas a reparación se agrupa por fecha de envío y tipo de daño. El costo estimado es el número de equipos multiplicado por la tarifa por daño configurada en la aplicación.
-- **Accesorios:** las líneas de solicitudes enviadas al proveedor se agrupan por la fecha de solicitud al proveedor. El costo estimado es la cantidad solicitada al proveedor multiplicada por el costo unitario guardado en la solicitud. Para solicitudes antiguas sin snapshot de precio, se usa como referencia el costo actual del catálogo.
-- **Accesorios en el catálogo:** el costo unitario se registra y edita por artículo desde la sección de accesorios. Las solicitudes nuevas conservan el precio unitario como snapshot para no depender de cambios posteriores al catálogo.
+- **Reparaciones CAPMOVIL:** el gasto se asigna al evento de retorno que cierra el ciclo, según el daño registrado al envío y la tarifa configurada. Por cada celular que retorna como `Disponible` o `Despachado a puesto`, se agrega también un vidrio templado estimado para su modelo en ese mes.
+- **Accesorios:** se suman todas las entradas de inventario confirmadas, por su fecha y cantidad real. Esto incluye accesorios recibidos parcialmente y accesorios que CAPMOVIL devuelve, como cargadores. Las solicitudes históricas sin movimientos de entrada asociados se valoran con su cantidad y fecha de recepción guardadas.
+- **Vidrios por reparación:** se identifica el accesorio de vidrio del modelo en el catálogo (por ejemplo, `VID-G22`) y se registra una unidad por cada equipo reparado y devuelto. El detalle identifica estas unidades como `Vidrio por reparación`, separadas de las entradas registradas.
+- **Costos de accesorios:** cada unidad se valora exclusivamente con el costo actual del catálogo; el snapshot de costo guardado en la solicitud no determina este reporte. Las unidades sin costo se muestran, pero no se agregan al total estimado.
 
 ## Uso y administración
 
@@ -16,6 +17,6 @@ Los administradores configuran en la misma sección una tarifa unitaria por cada
 
 ## Interpretación
 
-Los importes son estimaciones de gasto comprometido/solicitado, no pagos ni facturas aprobadas. Accesorios usa unidades solicitadas al proveedor, no unidades solicitadas por los usuarios a bodega. Reparaciones usa los equipos registrados en los lotes de salida a CAPMOVIL; los registros históricos previos a esta función no se valorizan hasta configurar la tarifa de cada daño.
+Los importes son estimaciones, no pagos ni facturas aprobadas. El reporte cuenta entradas confirmadas y vidrios estimados por reparación; las unidades pendientes y movimientos anulados no se incluyen. Si un artículo no tiene costo en el catálogo, sus unidades aparecen en el detalle, pero no suman al importe.
 
 Los libros Excel originales revisados permanecen locales; el reporte no depende de cargarlos ni los procesa.
