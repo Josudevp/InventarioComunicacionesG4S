@@ -51,5 +51,29 @@ test('does not recommend an accessory without an identifiable phone model', () =
     [{ modelo: 'MOTO G23', estado: 'Disponible' }]
   );
 
-  assert.equal(recommendations.has('CARG-USB'), false);
+  assert.deepEqual(recommendations.get('CARG-USB'), {
+    availablePhones: [],
+    recommendedStock: 1,
+    currentStock: 3,
+    unitsToAdd: 0
+  });
+});
+
+test('recommends enough chargers for all available equipment after current stock', () => {
+  const recommendations = calculateAccessoryRecommendations(
+    [{ idArticulo: 'CARG-TIPOC', descripcion: 'Cargador Tipo C', stockActual: 1 }],
+    [
+      { modelo: 'MOTO G23', estado: 'Disponible' },
+      { modelo: 'MOTO G24', estado: 'Disponible' },
+      { modelo: 'MOTO G8', estado: 'Disponible' },
+      { modelo: 'MOTO G22', estado: 'En reparación' }
+    ]
+  );
+
+  assert.deepEqual(recommendations.get('CARG-TIPOC'), {
+    availablePhones: [],
+    recommendedStock: 2,
+    currentStock: 1,
+    unitsToAdd: 1
+  });
 });

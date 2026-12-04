@@ -30,10 +30,18 @@ function isTemperedGlass(item) {
     id.startsWith('VID-') || description.includes('vidrio templado');
 }
 
+function isCharger(item) {
+  return String(item.categoria || '').toLowerCase().includes('cargador') ||
+    String(item.idArticulo || '').toUpperCase().startsWith('CARG-') ||
+    String(item.descripcion || '').toLowerCase().includes('cargador');
+}
+
 export function calculateAccessoryRecommendations(accessories, equipment) {
   const availableByModel = new Map();
+  let availableEquipment = 0;
   for (const phone of equipment) {
     if (!isAvailablePhone(phone)) continue;
+    availableEquipment += 1;
     for (const model of new Set(extractModelCodes(phone.modelo))) {
       availableByModel.set(model, (availableByModel.get(model) || 0) + 1);
     }
@@ -42,6 +50,17 @@ export function calculateAccessoryRecommendations(accessories, equipment) {
   const recommendations = new Map();
   for (const accessory of accessories) {
     const id = String(accessory.idArticulo || '');
+    if (isCharger(accessory)) {
+      const currentStock = Number(accessory.stockActual) || 0;
+      recommendations.set(id, {
+        availablePhones: [],
+        recommendedStock: availableEquipment,
+        currentStock,
+        unitsToAdd: Math.max(availableEquipment - currentStock, 0)
+      });
+      continue;
+    }
+
     const models = new Set(extractModelCodes(`${id} ${accessory.descripcion || ''}`));
     if (!models.size) continue;
 

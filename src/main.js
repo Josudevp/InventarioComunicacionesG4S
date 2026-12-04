@@ -5,6 +5,7 @@ import "choices.js/public/assets/styles/choices.min.css";
 import "./tailwind.css";
 import { apiRequest as apiRequestRaw, invalidateApiCache } from "./services/api.js";
 import { calculateAccessoryRecommendations } from "./services/accessory-recommendations.js";
+import { createAccessoryRequestEmail } from "./services/accessory-request-email.js";
 import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.js";
 import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workbook.js";
 
@@ -1859,6 +1860,30 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 .finally(() => { button.disabled = false; });
         };
 
+        async function copiarPlantillaCorreoSolicitud(email) {
+            const template = `Asunto: ${email.subject}\n\n${email.body}`;
+            try {
+                if (!navigator.clipboard?.writeText) throw new Error('Portapapeles no disponible');
+                await navigator.clipboard.writeText(template);
+                window.mostrarAlerta('Plantilla de correo copiada', 'success');
+            } catch {
+                if (window.prompt('Copia esta plantilla y pégala en el correo:', template) !== null) {
+                    window.mostrarAlerta('Plantilla de correo lista para copiar', 'success');
+                }
+            }
+        }
+
+        window.copiarPlantillaSolicitudRegistrada = async function(safeId) {
+            const request = requestsForRendering.find(item => item.idSolicitud.replace(/[^A-Za-z0-9_-]/g, '') === safeId);
+            if (!request) return;
+            const email = createAccessoryRequestEmail({
+                type: 'Cliente',
+                shortId: request.idSolicitud.slice(0, 8).toUpperCase(),
+                items: request.items
+            });
+            await copiarPlantillaCorreoSolicitud(email);
+        };
+
         document.getElementById('request-type').addEventListener('change', event => {
             const isClientRequest = event.target.value === 'Cliente';
             document.getElementById('request-recipient-field').hidden = !isClientRequest;
@@ -1937,20 +1962,11 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 const accessoryTotals = Array.isArray(request.resumenAccesorios) ? request.resumenAccesorios : [];
                 const clients = [...new Set(request.items.map(item => String(item.cliente || '').trim()).filter(Boolean))];
                 const regions = [...new Set(request.items.map(item => String(item.regional || '').trim()).filter(Boolean))];
-                const communicationSubject = `Solicitud de accesorios para Comunicaciones SOL-${shortId}`;
-                const communicationBody = [
-                    'Buen día,',
-                    '',
-                    'Solicito gestionar los siguientes accesorios para Comunicaciones:',
-                    '',
-                    ...request.items.map(item => `- ${item.descripcion || item.idArticulo}: ${Number(item.cantidad)} unidades`),
-                    '',
-                    '+luis Espinoza Psi',
-                    '',
-                    'Quedo atento a la confirmación.',
-                    '',
-                    'Muchas gracias.'
-                ].join('\n');
+                const communicationEmail = createAccessoryRequestEmail({
+                    type: 'Comunicaciones',
+                    shortId,
+                    items: request.items
+                });
                 const communicationCc = [
                     'juan.quiroga@co.g4s.com',
                     'josue.perez@co.g4s.com',
@@ -1959,7 +1975,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                     'luis.espinoza@co.g4s.com'
                 ].join(',');
                 const communicationMailto = request.tipoSolicitud === 'Comunicaciones'
-                    ? `mailto:capmovil@gmail.com?cc=${encodeURIComponent(communicationCc)}&subject=${encodeURIComponent(communicationSubject)}&body=${encodeURIComponent(communicationBody)}`
+                    ? `mailto:capmovil@gmail.com?cc=${encodeURIComponent(communicationCc)}&subject=${encodeURIComponent(communicationEmail.subject)}&body=${encodeURIComponent(communicationEmail.body)}`
                     : '';
                 const accessorySummary = accessoryTotals.length
                     ? `<section class="request-accessory-summary" aria-label="Totales por accesorio"><strong>Totales por accesorio</strong><div>${accessoryTotals.map(item => `<span><b>${window.escapeHtml(item.nombre)}</b><small>${Number(item.cantidad).toLocaleString('es-CO')} u.</small></span>`).join('')}</div></section>`
@@ -2025,6 +2041,8 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 }
                 if (communicationMailto && request.estado !== 'Anulada') {
                     action += `<a class="btn-secondary request-transition" href="${window.escapeHtml(communicationMailto)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-envelope"></i> Redactar correo a Comunicaciones</a>`;
+                } else if (isClientRequest && request.estado !== 'Anulada') {
+                    action += `<button type="button" class="btn-secondary request-transition" onclick="window.copiarPlantillaSolicitudRegistrada('${safeId}')"><i class="fa-solid fa-copy" aria-hidden="true"></i> Copiar plantilla de correo</button>`;
                 }
                 return `<article class="request-card">
                     <button type="button" class="request-card-toggle" data-request-toggle aria-expanded="false" aria-controls="${detailsId}">
