@@ -27,6 +27,8 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             obtener_solicitudes: 'Cargando solicitudes...',
             obtener_catalogo: 'Cargando inventario...',
             obtener_equipos: 'Cargando celulares...',
+            obtener_despachos_samm: 'Cargando despachos SAMM...',
+            registrar_despacho_samm: 'Registrando despacho de equipo...',
             obtener_historial_equipos: 'Cargando historial...'
         };
         function apiRequest(payload, options) {
@@ -316,9 +318,12 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                     })
                     .catch(error => {
                         console.error('No se pudo cargar una gráfica del dashboard:', error);
-                        const feedback = document.getElementById(
-                            renderer === 'renderSupplierLeadChart' ? 'supplier-lead-feedback' : 'dashboard-feedback'
-                        );
+                        const feedbackId = renderer === 'renderSupplierLeadChart'
+                            ? 'supplier-lead-feedback'
+                            : renderer === 'renderSamDispatchAnalytics'
+                                ? 'samm-dispatch-feedback'
+                                : 'dashboard-feedback';
+                        const feedback = document.getElementById(feedbackId);
                         feedback.textContent = `No se pudieron cargar las gráficas: ${error.message}`;
                         feedback.hidden = false;
                         feedback.classList.add('is-error');
@@ -3442,6 +3447,650 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             });
         });
 
+        let samDispatchData = null;
+        const selectedSamOts = new Map();
+        const samOtsPageSize = 15;
+        const samDispatchHistoryPageSize = 15;
+        let samOtsPage = 0;
+        let samDispatchHistoryPage = 0;
+        let samDispatchHistoryPageCount = 1;
+        let samDispatchHistoryRows = [];
+        let samDispatchSubmitting = false;
+        const samDispatchTableState = {
+            approved: { query: '', sortKey: 'ott', sortMode: 'text', sortDirection: 1 },
+            assignment: { sortKey: 'sol', sortMode: 'number', sortDirection: 1 },
+            history: { query: '', sortKey: 'regional', sortMode: 'text', sortDirection: 1 }
+        };
+        const samOtsCollator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+        const samOtsKey = record => `${record.ott}\u0000${record.sol}`;
+        const normalizeSamOtsStatus = value => String(value || '').trim().toLowerCase().normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+        const getManagedSamOtsKeys = () => new Set((samDispatchData?.despachos || []).map(samOtsKey));
+        const getApprovedSamOts = () => {
+            const managed = getManagedSamOtsKeys();
+            return (samDispatchData?.aprobadas || []).filter(record =>
+                normalizeSamOtsStatus(record.estadoOt) === 'aprobada' &&
+                normalizeSamOtsStatus(record.estadoSol) === 'aprobado' &&
+                !managed.has(samOtsKey(record))
+            );
+        };
+        const samOtsStatusLabel = value => value || '—';
+        const samDispatchDateParts = value => {
+            const text = String(value || '').trim();
+            const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,3}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i) ||
+                text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,3}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
+            if (!match) return null;
+            const isIso = /^\d{4}/.test(text);
+            const year = Number(isIso ? match[1] : match[3]);
+            const month = Number(match[2]);
+            const day = Number(isIso ? match[3] : match[1]);
+            const hourText = match[4] || '0';
+            let hour = Number(hourText);
+            const minute = Number(match[5] || 0);
+            const second = Number(match[6] || 0);
+            const meridiem = String(match[7] || '').toUpperCase();
+            if (hourText.length > 2 && hourText[0] !== '0') return null;
+            if (meridiem && hour > 12) return null;
+            if (meridiem === 'PM' && hour < 12) hour += 12;
+            if (meridiem === 'AM' && hour === 12) hour = 0;
+            const date = new Date(year, month - 1, day, hour, minute, second);
+            if (date.getFullYear() !== year || date.getMonth() !== month - 1 ||
+                date.getDate() !== day || hour > 23 || minute > 59 || second > 59) return null;
+            return { year, month, day, hour, minute, second, date };
+        };
+        const formatSamDispatchDate = value => {
+            if (!value) return '—';
+            if (value instanceof Date) return reportDate(value);
+            const parts = samDispatchDateParts(value);
+            if (!parts) return reportDate(value);
+            const time = /[ T]\d{1,3}:\d{2}/.test(String(value))
+                ? ` ${String(parts.hour).padStart(2, '0')}:${String(parts.minute).padStart(2, '0')}`
+                : '';
+            return `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')}/${parts.year}${time}`;
+        };
+        const samDispatchSortDate = value => {
+            if (value instanceof Date) return value.getTime();
+            const parts = samDispatchDateParts(value);
+            if (parts) return parts.date.getTime();
+            const timestamp = Date.parse(String(value || '').trim());
+            return Number.isNaN(timestamp) ? null : timestamp;
+        };
+        const compareSamDispatchValues = (first, second, mode) => {
+            if (mode === 'date') {
+                const firstDate = samDispatchSortDate(first);
+                const secondDate = samDispatchSortDate(second);
+                if (firstDate !== null && secondDate !== null) return firstDate - secondDate;
+            }
+            if (mode === 'number') {
+                const firstNumber = Number(String(first || '').replace(/[^\d.-]/g, ''));
+                const secondNumber = Number(String(second || '').replace(/[^\d.-]/g, ''));
+                if (Number.isFinite(firstNumber) && Number.isFinite(secondNumber)) {
+                    return firstNumber - secondNumber;
+                }
+            }
+            return samOtsCollator.compare(String(first || ''), String(second || ''));
+        };
+        const filterAndSortSamDispatchRows = (rows, tableName, searchFields, sortValue) => {
+            const state = samDispatchTableState[tableName];
+            const query = String(state.query || '').trim().toLocaleLowerCase('es');
+            const filtered = rows.filter(row => !query || searchFields(row)
+                .some(value => String(value || '').toLocaleLowerCase('es').includes(query)));
+            if (!state.sortKey) return filtered;
+            return filtered.sort((first, second) => {
+                const firstValue = sortValue(first, state.sortKey);
+                const secondValue = sortValue(second, state.sortKey);
+                if (!String(firstValue || '').trim()) return 1;
+                if (!String(secondValue || '').trim()) return -1;
+                return compareSamDispatchValues(firstValue, secondValue, state.sortMode) * state.sortDirection;
+            });
+        };
+        const updateSamDispatchSortButtons = tableName => {
+            const state = samDispatchTableState[tableName];
+            const sortField = document.querySelector(`[data-samm-table-sort-field="${tableName}"]`);
+            if (sortField) sortField.value = `${state.sortKey}|${state.sortMode}`;
+            const ascLabel = state.sortMode === 'number'
+                ? 'Menor–Mayor'
+                : state.sortMode === 'date'
+                    ? 'Antiguo–Reciente'
+                    : 'A–Z';
+            const descLabel = state.sortMode === 'number'
+                ? 'Mayor–Menor'
+                : state.sortMode === 'date'
+                    ? 'Reciente–Antiguo'
+                    : 'Z–A';
+            document.querySelectorAll(`[data-samm-sort-table="${tableName}"]`).forEach(button => {
+                const isAscending = button.dataset.sammTableSortDirection === 'asc';
+                button.textContent = isAscending ? ascLabel : descLabel;
+                button.setAttribute('aria-pressed', String(
+                    (isAscending && state.sortDirection > 0) || (!isAscending && state.sortDirection < 0)
+                ));
+            });
+        };
+        const updateSamDispatchSubmitState = () => {
+            const assignments = [...selectedSamOts.values()];
+            document.getElementById('samm-dispatch-submit').disabled =
+                samDispatchSubmitting || !assignments.length ||
+                assignments.some(assignment => !assignment.idEquipo);
+        };
+        const setSamDispatchFeedback = (message, isError = false) => {
+            const feedback = document.getElementById('samm-dispatch-feedback');
+            feedback.textContent = message;
+            feedback.classList.toggle('is-error', isError);
+        };
+        const renderSamDispatchHistory = () => {
+            const registeredDispatches = samDispatchData.despachos || [];
+            const sourcesByKey = new Map(
+                [...(samDispatchData.aprobadas || []), ...(samDispatchData.despachadas || [])]
+                    .map(record => [samOtsKey(record), record])
+            );
+            const history = registeredDispatches.map(dispatch => ({
+                ...dispatch,
+                ...(sourcesByKey.get(samOtsKey(dispatch)) || {}),
+                fechaDespacho: dispatch.fechaDespacho,
+                imei: dispatch.imei,
+                modelo: dispatch.modelo,
+                registradoPor: dispatch.registradoPor
+            }));
+            const registeredKeys = new Set(history.map(samOtsKey));
+            for (const dispatched of samDispatchData.despachadas || []) {
+                if (!registeredKeys.has(samOtsKey(dispatched))) {
+                    history.push({
+                        ...dispatched,
+                        imei: '',
+                        modelo: '',
+                        fechaDespacho: dispatched.fechaCierre,
+                        registradoPor: ''
+                    });
+                }
+            }
+            samDispatchHistoryRows = history;
+            const visibleHistory = filterAndSortSamDispatchRows(
+                history,
+                'history',
+                record => [
+                    record.ott, record.sol, record.regional, record.cliente, record.estadoSol, record.imei,
+                    record.modelo, formatSamDispatchDate(record.fechaRegistro),
+                    formatSamDispatchDate(record.fechaDespacho), record.registradoPor
+                ],
+                (record, key) => key === 'fechaDespacho'
+                    ? record.fechaDespacho
+                    : key === 'fechaRegistro'
+                        ? record.fechaRegistro
+                    : record[key]
+            );
+            updateSamDispatchSortButtons('history');
+            samDispatchHistoryPageCount = Math.max(
+                1,
+                Math.ceil(visibleHistory.length / samDispatchHistoryPageSize)
+            );
+            samDispatchHistoryPage = Math.min(samDispatchHistoryPage, samDispatchHistoryPageCount - 1);
+            const pageStart = samDispatchHistoryPage * samDispatchHistoryPageSize;
+            const pageHistory = visibleHistory.slice(pageStart, pageStart + samDispatchHistoryPageSize);
+            document.getElementById('samm-dispatch-history-body').innerHTML = visibleHistory.length
+                ? pageHistory.map(record => `<tr>
+                    <td>${window.escapeHtml(record.ott)}</td>
+                    <td>${window.escapeHtml(record.sol)}</td>
+                    <td>${window.escapeHtml(record.regional || '')}</td>
+                    <td>${window.escapeHtml(record.cliente || '')}</td>
+                    <td>${window.escapeHtml(samOtsStatusLabel(record.estadoSol))}</td>
+                    <td>${window.escapeHtml(formatSamDispatchDate(record.fechaRegistro))}</td>
+                    <td>${window.escapeHtml(record.imei || 'Sin IMEI asociado')}</td>
+                    <td>${window.escapeHtml(record.modelo || '')}</td>
+                    <td>${window.escapeHtml(formatSamDispatchDate(record.fechaDespacho))}</td>
+                    <td>${window.escapeHtml(record.registradoPor || '')}</td>
+                </tr>`).join('')
+                : `<tr><td colspan="10">${history.length
+                    ? 'No hay coincidencias en el historial.'
+                    : 'No hay OTs despachadas ni equipos registrados.'}</td></tr>`;
+            document.getElementById('samm-dispatch-history-page-info').textContent =
+                `Mostrando ${visibleHistory.length ? pageStart + 1 : 0}–${Math.min(
+                    pageStart + samDispatchHistoryPageSize,
+                    visibleHistory.length
+                )} de ${visibleHistory.length} · Página ${samDispatchHistoryPage + 1} de ${samDispatchHistoryPageCount}`;
+            document.getElementById('samm-dispatch-history-previous').disabled =
+                samDispatchHistoryPage === 0 || samDispatchSubmitting;
+            document.getElementById('samm-dispatch-history-next').disabled =
+                samDispatchHistoryPage >= samDispatchHistoryPageCount - 1 || samDispatchSubmitting;
+        };
+        const getSamEquipmentOptions = (key, selectedId = '') => {
+            const claimedByOthers = new Set([...selectedSamOts.entries()]
+                .filter(([otherKey]) => otherKey !== key)
+                .map(([, assignment]) => assignment.idEquipo)
+                .filter(Boolean));
+            return (samDispatchData?.equiposDisponibles || []).filter(item =>
+                item.id === selectedId || !claimedByOthers.has(item.id)
+            );
+        };
+        const getSamEquipmentSuggestions = (assignment, key) => {
+            const query = String(assignment.query || '').trim();
+            if (!query) return '';
+            const digits = query.replace(/\D/g, '');
+            const normalizedQuery = query.toLocaleLowerCase('es');
+            if (digits.length < 3 && normalizedQuery.length < 2) {
+                return '<p class="samm-imei-hint">Escribe al menos 3 dígitos; los últimos 6 del IMEI funcionan mejor.</p>';
+            }
+            const matches = getSamEquipmentOptions(key, assignment.idEquipo).filter(item => {
+                const imei = String(item.imei || '');
+                const model = String(item.modelo || '').toLocaleLowerCase('es');
+                return digits
+                    ? (digits.length >= 6 ? imei.endsWith(digits) : imei.includes(digits))
+                    : model.includes(normalizedQuery);
+            });
+            if (!matches.length) return '<p class="samm-imei-hint">No hay equipos disponibles que coincidan.</p>';
+            const visibleMatches = matches.slice(0, 8);
+            return `<div class="samm-imei-suggestion-list" role="listbox" aria-label="Equipos coincidentes">
+                ${visibleMatches.map(item => `<button type="button" role="option" class="samm-imei-suggestion"
+                    data-samm-imei-pick data-ott="${window.escapeHtml(assignment.record.ott)}"
+                    data-sol="${window.escapeHtml(assignment.record.sol)}" data-equipment-id="${window.escapeHtml(item.id)}">
+                    <strong>${window.escapeHtml(item.imei)}</strong>
+                    <span>${window.escapeHtml(item.modelo || 'Modelo sin dato')}${item.ubicacionSam ? ` · ${window.escapeHtml(item.ubicacionSam)}` : ''}</span>
+                </button>`).join('')}
+            </div>${matches.length > visibleMatches.length
+                ? `<p class="samm-imei-hint">Hay ${matches.length} coincidencias; afina los últimos dígitos.</p>`
+                : ''}`;
+        };
+        const renderSamDispatchSelection = () => {
+            const approved = getApprovedSamOts();
+            const approvedKeys = new Set(approved.map(samOtsKey));
+            for (const key of selectedSamOts.keys()) {
+                if (!approvedKeys.has(key)) selectedSamOts.delete(key);
+            }
+            const visibleApproved = filterAndSortSamDispatchRows(
+                approved,
+                'approved',
+                record => [
+                    record.ott, record.sol, record.cliente, record.fechaRegistro, record.regional, record.ciudad,
+                    record.tipoServicio, record.estadoOt, record.estadoSol
+                ],
+                (record, key) => key === 'regional'
+                    ? [record.regional, record.ciudad].filter(Boolean).join(' / ')
+                    : record[key]
+            );
+            updateSamDispatchSortButtons('approved');
+            document.getElementById('samm-dispatch-status-summary').textContent =
+                `Pendientes: ${approved.length} · Ya gestionadas en la app: ${getManagedSamOtsKeys().size}`;
+            const pageCount = Math.max(1, Math.ceil(visibleApproved.length / samOtsPageSize));
+            samOtsPage = Math.min(samOtsPage, pageCount - 1);
+            const pageStart = samOtsPage * samOtsPageSize;
+            const pageRecords = visibleApproved.slice(pageStart, pageStart + samOtsPageSize);
+            document.getElementById('samm-approved-body').innerHTML = visibleApproved.length
+                ? pageRecords.map(record => {
+                    const selected = selectedSamOts.has(samOtsKey(record));
+                    return `<tr>
+                        <td>${window.escapeHtml(record.ott)}</td>
+                        <td>${window.escapeHtml(record.sol)}</td>
+                        <td>${window.escapeHtml(record.cliente || '')}</td>
+                        <td>${window.escapeHtml(formatSamDispatchDate(record.fechaRegistro))}</td>
+                        <td>${window.escapeHtml([record.regional, record.ciudad].filter(Boolean).join(' / '))}</td>
+                        <td>${window.escapeHtml(record.tipoServicio || '')}</td>
+                        <td>Aprobada</td>
+                        <td><input type="checkbox" class="samm-dispatch-checkbox" data-samm-dispatch-select
+                            data-ott="${window.escapeHtml(record.ott)}" data-sol="${window.escapeHtml(record.sol)}"
+                            aria-label="Seleccionar OTT ${window.escapeHtml(record.ott)}, SOL ${window.escapeHtml(record.sol)}"
+                            ${selected ? 'checked' : ''} ${samDispatchSubmitting ? 'disabled' : ''}></td>
+                    </tr>`;
+                }).join('')
+                : `<tr><td colspan="8">${samDispatchTableState.approved.query
+                    ? 'No hay coincidencias en las OT/SOL pendientes.'
+                    : approved.length
+                        ? 'No hay OT/SOL pendientes.'
+                        : samDispatchData?.fuenteTieneFilas
+                            ? 'No hay OTs con Estado OT Aprobada y Estado SOL Aprobado pendientes de gestionar.'
+                            : 'Pega el reporte SAMM en Pegar_GestionOts y actualiza.'}</td></tr>`;
+
+            document.getElementById('samm-approved-previous').disabled =
+                samOtsPage === 0 || samDispatchSubmitting;
+            document.getElementById('samm-approved-next').disabled =
+                samOtsPage >= pageCount - 1 || samDispatchSubmitting;
+            document.getElementById('samm-approved-page-info').textContent =
+                `Mostrando ${visibleApproved.length ? pageStart + 1 : 0}–${Math.min(pageStart + samOtsPageSize, visibleApproved.length)} de ${visibleApproved.length} · Página ${samOtsPage + 1} de ${pageCount}`;
+
+            const assignments = [...selectedSamOts.entries()].map(([key, assignment]) => ({
+                key,
+                ...assignment,
+                equipment: (samDispatchData?.equiposDisponibles || [])
+                    .find(item => item.id === assignment.idEquipo)
+            }));
+            const visibleAssignments = filterAndSortSamDispatchRows(
+                assignments,
+                'assignment',
+                assignment => [
+                    assignment.record.ott, assignment.record.sol, assignment.record.cliente,
+                    assignment.record.fechaRegistro, assignment.equipment?.imei,
+                    assignment.equipment?.modelo, assignment.query
+                ],
+                (assignment, key) => key === 'imei'
+                    ? assignment.equipment?.imei || ''
+                    : key === 'ott' || key === 'sol'
+                        ? assignment.record[key]
+                    : key === 'cliente'
+                        ? assignment.record.cliente
+                        : assignment.record[key]
+            );
+            updateSamDispatchSortButtons('assignment');
+            document.getElementById('samm-assignment-body').innerHTML = visibleAssignments.length
+                ? visibleAssignments.map(assignment => {
+                    const { key, record, equipment } = assignment;
+                    return `<tr>
+                        <td>${window.escapeHtml(record.sol)}</td>
+                        <td>${window.escapeHtml(record.cliente || '')}</td>
+                        <td>
+                            <input type="search" class="samm-imei-search" data-samm-imei-search
+                                data-ott="${window.escapeHtml(record.ott)}" data-sol="${window.escapeHtml(record.sol)}"
+                                value="${window.escapeHtml(assignment.query || (equipment
+                                    ? `${equipment.imei} · ${equipment.modelo || 'Modelo sin dato'}`
+                                    : ''))}"
+                                placeholder="Últimos 6 dígitos del IMEI" inputmode="numeric" autocomplete="off"
+                                aria-label="Buscar IMEI para OTT ${window.escapeHtml(record.ott)}"
+                                ${samDispatchSubmitting ? 'disabled' : ''}>
+                            <div data-samm-imei-suggestions aria-live="polite">${getSamEquipmentSuggestions(assignment, key)}</div>
+                            ${assignment.error ? `<p class="samm-assignment-error">${window.escapeHtml(assignment.error)}</p>` : ''}
+                        </td>
+                        <td><button type="button" class="btn-secondary samm-assignment-remove"
+                            data-samm-assignment-remove data-ott="${window.escapeHtml(record.ott)}"
+                            data-sol="${window.escapeHtml(record.sol)}"
+                            ${samDispatchSubmitting ? 'disabled' : ''}>Quitar</button></td>
+                    </tr>`;
+                }).join('')
+                : '<tr><td colspan="4">Selecciona una o varias OT/SOL para crear la lista de asignación.</td></tr>';
+            updateSamDispatchSubmitState();
+        };
+        const renderSamDispatchAnalytics = () => {
+            const analytics = samDispatchData?.analytics || {};
+            const formatNumber = value => value == null
+                ? '—'
+                : Number(value).toLocaleString('es-CO', { maximumFractionDigits: 1 });
+            document.getElementById('samm-analytics-registered').textContent =
+                formatNumber(analytics.otsRegistradas);
+            document.getElementById('samm-analytics-dispatched').textContent =
+                formatNumber(analytics.solGestionadas);
+            document.getElementById('samm-analytics-open').textContent =
+                formatNumber(analytics.solAbiertas);
+            document.getElementById('samm-analytics-average').textContent =
+                formatNumber(analytics.promedioHistoricoDias);
+            document.getElementById('samm-analytics-average-count').textContent =
+                `${formatNumber(analytics.casosPromedioHistorico)} OT/SOL abiertas con fecha válida`;
+            renderDashboardChart('renderSamDispatchAnalytics',
+                document.getElementById('samm-dispatch-analytics-charts'), { analytics });
+        };
+        window.cargarSamOtsDespachos = async function() {
+            const refreshButton = document.getElementById('samm-dispatch-refresh');
+            refreshButton.disabled = true;
+            samDispatchHistoryPage = 0;
+            setSamDispatchFeedback('Actualizando OT/SOL y equipos disponibles...');
+            try {
+                const response = await apiRequest({ action: 'obtener_despachos_samm' }, { cache: false });
+                const result = await response.json();
+                if (result.status !== 'success') {
+                    throw new Error(result.message || 'No se pudieron consultar los despachos SAMM');
+                }
+                samDispatchData = result.data;
+                document.getElementById('samm-dispatch-history-export').disabled = false;
+                const availableIds = new Set((samDispatchData.equiposDisponibles || []).map(item => item.id));
+                for (const assignment of selectedSamOts.values()) {
+                    if (assignment.idEquipo && !availableIds.has(assignment.idEquipo)) {
+                        assignment.idEquipo = '';
+                        assignment.error = 'El equipo dejó de estar disponible; selecciona otro.';
+                    }
+                }
+                renderSamDispatchSelection();
+                renderSamDispatchHistory();
+                renderSamDispatchAnalytics();
+                setSamDispatchFeedback(samDispatchData.fuenteTieneFilas
+                    ? 'OT/SOL y equipos actualizados.'
+                    : 'La hoja Pegar_GestionOts está lista. Pega el reporte SAMM y actualiza.');
+                return true;
+            } catch (error) {
+                console.error('Error al cargar despachos SAMM:', error);
+                const message = error.message === 'Accion no permitida'
+                    ? 'La versión publicada de Apps Script aún no reconoce Despachos. Publica una nueva versión con apps-script/Code.gs; al consultarla se crearán Pegar_GestionOts y Despachos equipos dentro de Inventario Comunicaciones.'
+                    : error.message;
+                setSamDispatchFeedback(`No se pudieron cargar los despachos: ${message}`, true);
+                window.mostrarAlerta(message, 'error');
+                return false;
+            } finally {
+                refreshButton.disabled = false;
+            }
+        };
+        document.getElementById('samm-dispatch-refresh').addEventListener('click', window.cargarSamOtsDespachos);
+        document.getElementById('samm-dispatch-history-export').addEventListener('click', async event => {
+            const button = event.currentTarget;
+            if (!samDispatchData) {
+                setSamDispatchFeedback('Actualiza Despachos antes de exportar el historial.', true);
+                return;
+            }
+            const records = [...samDispatchHistoryRows].sort((first, second) => {
+                const firstRegional = String(first.regional || '').trim();
+                const secondRegional = String(second.regional || '').trim();
+                if (!firstRegional) return 1;
+                if (!secondRegional) return -1;
+                return samOtsCollator.compare(firstRegional, secondRegional) ||
+                    samOtsCollator.compare(first.ott || '', second.ott || '') ||
+                    samOtsCollator.compare(first.sol || '', second.sol || '');
+            });
+            const headers = [
+                'OTT', 'SOL', 'Regional', 'Cliente', 'Estado SOL', 'Fecha registro',
+                'IMEI', 'Modelo', 'Fecha despacho', 'Registrado por'
+            ];
+            button.disabled = true;
+            try {
+                const XLSXModule = await import('xlsx');
+                XLSX = XLSXModule.default || XLSXModule;
+                const worksheet = XLSX.utils.aoa_to_sheet([
+                    headers,
+                    ...records.map(record => [
+                        record.ott || '',
+                        record.sol || '',
+                        record.regional || '',
+                        record.cliente || '',
+                        samOtsStatusLabel(record.estadoSol),
+                        formatSamDispatchDate(record.fechaRegistro),
+                        record.imei || '',
+                        record.modelo || '',
+                        formatSamDispatchDate(record.fechaDespacho),
+                        record.registradoPor || ''
+                    ])
+                ]);
+                worksheet['!cols'] = [18, 14, 24, 34, 20, 22, 20, 24, 22, 24]
+                    .map(width => ({ wch: width }));
+                if (worksheet['!ref']) worksheet['!autofilter'] = { ref: worksheet['!ref'] };
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, 'Historial despachos');
+                XLSX.writeFile(workbook, `Historial_Despachos_${reportFileDate()}.xlsx`, { compression: true });
+                setSamDispatchFeedback(`Excel exportado con ${records.length.toLocaleString('es-CO')} registros del historial completo.`);
+            } catch (error) {
+                console.error('Error al exportar historial de despachos:', error);
+                setSamDispatchFeedback(`No se pudo exportar el historial: ${error.message}`, true);
+                window.mostrarAlerta(`No se pudo exportar el historial: ${error.message}`, 'error');
+            } finally {
+                button.disabled = !samDispatchData;
+            }
+        });
+        document.getElementById('samm-approved-body').addEventListener('change', event => {
+            const checkbox = event.target.closest('[data-samm-dispatch-select]');
+            if (!checkbox || !samDispatchData || samDispatchSubmitting) return;
+            const record = getApprovedSamOts().find(item =>
+                item.ott === checkbox.dataset.ott && item.sol === checkbox.dataset.sol
+            );
+            if (!record) return;
+            const key = samOtsKey(record);
+            if (checkbox.checked) {
+                selectedSamOts.set(key, { record, idEquipo: '', error: '' });
+            } else {
+                selectedSamOts.delete(key);
+            }
+            renderSamDispatchSelection();
+        });
+        document.getElementById('samm-approved-previous').addEventListener('click', () => {
+            if (samOtsPage > 0) {
+                samOtsPage--;
+                renderSamDispatchSelection();
+            }
+        });
+        document.getElementById('samm-approved-next').addEventListener('click', () => {
+            const pageCount = Math.ceil(getApprovedSamOts().length / samOtsPageSize);
+            if (samOtsPage < pageCount - 1) {
+                samOtsPage++;
+                renderSamDispatchSelection();
+            }
+        });
+        document.getElementById('samm-dispatch-history-previous').addEventListener('click', () => {
+            if (samDispatchHistoryPage > 0) {
+                samDispatchHistoryPage--;
+                renderSamDispatchHistory();
+            }
+        });
+        document.getElementById('samm-dispatch-history-next').addEventListener('click', () => {
+            if (samDispatchHistoryPage < samDispatchHistoryPageCount - 1) {
+                samDispatchHistoryPage++;
+                renderSamDispatchHistory();
+            }
+        });
+        document.getElementById('samm-equipment-dispatches').addEventListener('input', event => {
+            const filter = event.target.closest('[data-samm-table-filter]');
+            if (filter) {
+                const tableName = filter.dataset.sammTableFilter;
+                samDispatchTableState[tableName].query = filter.value;
+                if (tableName === 'approved') {
+                    samOtsPage = 0;
+                    renderSamDispatchSelection();
+                } else if (tableName === 'assignment') {
+                    renderSamDispatchSelection();
+                } else if (tableName === 'history') {
+                    samDispatchHistoryPage = 0;
+                    renderSamDispatchHistory();
+                }
+                return;
+            }
+
+            const search = event.target.closest('[data-samm-imei-search]');
+            if (!search || samDispatchSubmitting) return;
+            const key = `${search.dataset.ott}\u0000${search.dataset.sol}`;
+            const assignment = selectedSamOts.get(key);
+            if (!assignment) return;
+            assignment.query = search.value;
+            assignment.idEquipo = '';
+            assignment.error = '';
+            const row = search.closest('tr');
+            row.querySelector('[data-samm-imei-suggestions]').innerHTML =
+                getSamEquipmentSuggestions(assignment, key);
+            updateSamDispatchSubmitState();
+        });
+        document.getElementById('samm-equipment-dispatches').addEventListener('focusin', event => {
+            const search = event.target.closest('[data-samm-imei-search]');
+            if (!search) return;
+            const assignment = selectedSamOts.get(`${search.dataset.ott}\u0000${search.dataset.sol}`);
+            if (assignment?.idEquipo && !assignment.query) search.select();
+        });
+        document.getElementById('samm-equipment-dispatches').addEventListener('change', event => {
+            const sortField = event.target.closest('[data-samm-table-sort-field]');
+            if (!sortField) return;
+            const tableName = sortField.dataset.sammTableSortField;
+            const [sortKey, sortMode] = sortField.value.split('|');
+            samDispatchTableState[tableName].sortKey = sortKey;
+            samDispatchTableState[tableName].sortMode = sortMode;
+            samDispatchTableState[tableName].sortDirection = 1;
+            if (tableName === 'approved') {
+                samOtsPage = 0;
+                renderSamDispatchSelection();
+            } else if (tableName === 'assignment') {
+                renderSamDispatchSelection();
+            } else if (tableName === 'history') {
+                samDispatchHistoryPage = 0;
+                renderSamDispatchHistory();
+            }
+        });
+        document.getElementById('samm-equipment-dispatches').addEventListener('keydown', event => {
+            if (event.key === 'Enter' && event.target.matches('[data-samm-imei-search], [data-samm-table-filter]')) {
+                event.preventDefault();
+            }
+        });
+        document.getElementById('samm-assignment-body').addEventListener('click', event => {
+            const suggestion = event.target.closest('[data-samm-imei-pick]');
+            if (suggestion && !samDispatchSubmitting) {
+                const key = `${suggestion.dataset.ott}\u0000${suggestion.dataset.sol}`;
+                const assignment = selectedSamOts.get(key);
+                const equipment = getSamEquipmentOptions(key).find(item =>
+                    item.id === suggestion.dataset.equipmentId
+                );
+                if (assignment && equipment) {
+                    assignment.idEquipo = equipment.id;
+                    assignment.query = '';
+                    assignment.error = '';
+                    renderSamDispatchSelection();
+                }
+                return;
+            }
+            const button = event.target.closest('[data-samm-assignment-remove]');
+            if (!button || samDispatchSubmitting) return;
+            selectedSamOts.delete(`${button.dataset.ott}\u0000${button.dataset.sol}`);
+            renderSamDispatchSelection();
+        });
+        document.getElementById('samm-equipment-dispatches').addEventListener('click', event => {
+            const sortButton = event.target.closest('[data-samm-sort-table]');
+            if (!sortButton) return;
+            const tableName = sortButton.dataset.sammSortTable;
+            samDispatchTableState[tableName].sortDirection =
+                sortButton.dataset.sammTableSortDirection === 'asc' ? 1 : -1;
+            if (tableName === 'approved') {
+                samOtsPage = 0;
+                renderSamDispatchSelection();
+            } else if (tableName === 'assignment') {
+                renderSamDispatchSelection();
+            } else if (tableName === 'history') {
+                samDispatchHistoryPage = 0;
+                renderSamDispatchHistory();
+            }
+        });
+        document.getElementById('samm-dispatch-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            const assignments = [...selectedSamOts.entries()];
+            if (!assignments.length || assignments.some(([, assignment]) => !assignment.idEquipo)) return;
+
+            samDispatchSubmitting = true;
+            document.getElementById('samm-dispatch-refresh').disabled = true;
+            renderSamDispatchSelection();
+            setSamDispatchFeedback(`Registrando ${assignments.length} asignación${assignments.length === 1 ? '' : 'es'}...`);
+            let succeeded = 0;
+            const failedAssignments = [];
+            for (const [key, assignment] of assignments) {
+                try {
+                    const response = await apiRequest({
+                        action: 'registrar_despacho_samm',
+                        ott: assignment.record.ott,
+                        sol: assignment.record.sol,
+                        idEquipo: assignment.idEquipo
+                    });
+                    const result = await response.json();
+                    if (result.status !== 'success') {
+                        throw new Error(result.message || 'No se pudo registrar el despacho');
+                    }
+                    selectedSamOts.delete(key);
+                    succeeded++;
+                } catch (error) {
+                    console.error(`Error al registrar despacho para ${assignment.record.ott}:`, error);
+                    assignment.error = error.message;
+                    failedAssignments.push({ assignment, message: error.message });
+                }
+            }
+            samDispatchSubmitting = false;
+            document.getElementById('samm-dispatch-refresh').disabled = false;
+            renderSamDispatchSelection();
+
+            const refreshed = succeeded ? await window.cargarSamOtsDespachos() : true;
+            if (failedAssignments.length) {
+                const details = failedAssignments.map(({ assignment, message }) =>
+                    `${assignment.record.ott} / SOL ${assignment.record.sol}: ${message}`
+                ).join(' · ');
+                setSamDispatchFeedback(
+                    `Se registraron ${succeeded}; ${failedAssignments.length} requieren atención. ${details}`,
+                    true
+                );
+            } else if (succeeded && refreshed) {
+                setSamDispatchFeedback(`Se registraron ${succeeded} asignación${succeeded === 1 ? '' : 'es'} y se actualizaron los equipos disponibles.`);
+            }
+        });
+
         const insightSettingFields = {
             consumoDias: { id: 'insight-consumption-days', minimum: 30, maximum: 365 },
             plazoProveedorDias: { id: 'insight-lead-days', minimum: 1, maximum: 365 },
@@ -5063,6 +5712,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             if (tabName === 'dashboard') window.cargarDashboard();
             if (['registro', 'solicitudes', 'catalogo'].includes(tabName)) window.cargarCatalogo();
             if (tabName === 'equipos') window.cargarEquipos();
+            if (tabName === 'despachos') window.cargarSamOtsDespachos();
             if (tabName === 'capmovil') window.cargarCapMovil();
             if (tabName === 'solicitudes') window.cargarSolicitudes();
             if (tabName === 'reportes') {

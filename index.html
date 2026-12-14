@@ -135,6 +135,7 @@
             <button id="tab-solicitudes-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-solicitudes" tabindex="-1" onclick="window.switchTab('solicitudes', this)">Solicitudes</button>
             <button id="tab-catalogo-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-catalogo" tabindex="-1" onclick="window.switchTab('catalogo', this)">Accesorios</button>
             <button id="tab-equipos-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-equipos" tabindex="-1" onclick="window.switchTab('equipos', this)">Equipos</button>
+            <button id="tab-despachos-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-despachos" tabindex="-1" onclick="window.switchTab('despachos', this)">Despachos</button>
             <button id="tab-capmovil-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-capmovil" tabindex="-1" onclick="window.switchTab('capmovil', this)">CAPMOVIL</button>
             <button id="tab-historial-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-historial" tabindex="-1" onclick="window.switchTab('historial', this)">Historial</button>
             <button id="tab-reportes-trigger" type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-reportes" tabindex="-1" onclick="window.switchTab('reportes', this)">Reportes</button>
@@ -654,6 +655,171 @@
                             <div class="catalog-table-wrap"><table class="catalog-table insight-table"><thead><tr><th>Clase</th><th>SKU / artículo</th><th>Consumo (COP)</th><th>Acumulado</th></tr></thead><tbody id="insight-abc-body"><tr><td colspan="4">Cargando...</td></tr></tbody></table></div>
                         </section>
                     </div>
+                </section>
+            </section>
+
+            <section id="tab-despachos" class="section" role="tabpanel" aria-labelledby="tab-despachos-trigger">
+                <div class="dashboard-heading">
+                    <div>
+                        <p class="dashboard-eyebrow">COMUNICACIONES · EQUIPOS</p>
+                        <h1>Despachos</h1>
+                    </div>
+                </div>
+                <section id="samm-equipment-dispatches" class="dashboard-panel samm-dispatch-panel">
+                    <div class="samm-dispatch-actions">
+                        <button type="button" class="btn-secondary" id="samm-dispatch-refresh"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Actualizar</button>
+                    </div>
+                    <p id="samm-dispatch-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
+                    <section class="samm-dispatch-subpanel" aria-labelledby="samm-approved-title">
+                        <div class="samm-table-heading">
+                            <h2 id="samm-approved-title">Pendientes de gestionar</h2>
+                            <span id="samm-dispatch-status-summary"></span>
+                        </div>
+                        <div class="samm-table-toolbar">
+                            <div class="samm-table-filter-control">
+                                <label class="sr-only" for="samm-approved-filter">Buscar OTT, SOL, cliente o ciudad</label>
+                                <input type="search" id="samm-approved-filter" class="samm-table-filter" data-samm-table-filter="approved"
+                                    placeholder="Buscar OTT, SOL, cliente o ciudad..." autocomplete="off">
+                            </div>
+                            <div class="samm-table-sort-controls">
+                                <label class="sr-only" for="samm-approved-sort">Ordenar solicitudes</label>
+                                <select id="samm-approved-sort" data-samm-table-sort-field="approved">
+                                    <option value="ott|text">OTT</option>
+                                    <option value="sol|number">SOL</option>
+                                    <option value="cliente|text">Cliente</option>
+                                    <option value="fechaRegistro|date">Fecha registro</option>
+                                    <option value="regional|text">Regional / ciudad</option>
+                                    <option value="tipoServicio|text">Tipo de servicio</option>
+                                    <option value="estadoOt|text">Estado OT</option>
+                                </select>
+                                <div class="samm-sort-direction-group">
+                                    <button type="button" class="btn-secondary samm-sort-direction" data-samm-table-sort-direction="asc" data-samm-sort-table="approved">A–Z</button>
+                                    <button type="button" class="btn-secondary samm-sort-direction" data-samm-table-sort-direction="desc" data-samm-sort-table="approved">Z–A</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="catalog-table-wrap">
+                            <table class="catalog-table samm-dispatch-table samm-approved-table">
+                                <thead><tr>
+                                    <th>OTT</th><th>SOL</th><th>Cliente</th><th>Fecha registro</th><th>Regional / ciudad</th><th>Tipo de servicio</th><th>Estado OT</th>
+                                    <th>Seleccionar</th>
+                                </tr></thead>
+                                <tbody id="samm-approved-body"><tr><td colspan="8">Actualiza para consultar Gestión OTs.</td></tr></tbody>
+                            </table>
+                        </div>
+                        <div class="samm-dispatch-pagination" aria-label="Paginación de OT/SOL aprobadas">
+                            <span id="samm-approved-page-info">Página 1 de 1</span>
+                            <div>
+                                <button type="button" class="btn-secondary" id="samm-approved-previous" disabled>Anterior</button>
+                                <button type="button" class="btn-secondary" id="samm-approved-next" disabled>Siguiente</button>
+                            </div>
+                        </div>
+                    </section>
+                    <form id="samm-dispatch-form" class="samm-dispatch-subpanel samm-dispatch-assignment-panel">
+                        <h2>Asignación de equipos</h2>
+                        <p class="samm-assignment-help">Busca cada equipo por sus últimos 6 dígitos de IMEI y elige una sugerencia.</p>
+                        <div class="samm-table-toolbar">
+                            <div class="samm-table-sort-controls">
+                                <label class="sr-only" for="samm-assignment-sort">Ordenar asignaciones</label>
+                                <select id="samm-assignment-sort" data-samm-table-sort-field="assignment">
+                                    <option value="sol|number">SOL</option>
+                                    <option value="cliente|text">Cliente</option>
+                                    <option value="imei|number">IMEI</option>
+                                </select>
+                                <div class="samm-sort-direction-group">
+                                    <button type="button" class="btn-secondary samm-sort-direction" data-samm-table-sort-direction="asc" data-samm-sort-table="assignment">Menor–Mayor</button>
+                                    <button type="button" class="btn-secondary samm-sort-direction" data-samm-table-sort-direction="desc" data-samm-sort-table="assignment">Mayor–Menor</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="catalog-table-wrap">
+                            <table class="catalog-table samm-dispatch-table samm-assignment-table">
+                                <thead><tr>
+                                    <th>SOL</th><th>Cliente</th><th>Equipo / IMEI</th>
+                                    <th></th>
+                                </tr></thead>
+                                <tbody id="samm-assignment-body"><tr><td colspan="4">Selecciona una o varias OT/SOL para crear la lista de asignación.</td></tr></tbody>
+                            </table>
+                        </div>
+                        <button type="submit" class="btn-primary" id="samm-dispatch-submit" disabled>Registrar asignaciones</button>
+                    </form>
+                    <section class="samm-dispatch-history" aria-labelledby="samm-dispatch-history-title">
+                        <div class="samm-dispatch-history-heading">
+                            <h2 id="samm-dispatch-history-title">Historial de despachos</h2>
+                            <button type="button" class="btn-secondary samm-history-export" id="samm-dispatch-history-export" disabled>
+                                <i class="fa-solid fa-file-excel" aria-hidden="true"></i> Exportar
+                            </button>
+                        </div>
+                        <div class="samm-table-toolbar samm-table-toolbar--history">
+                            <div class="samm-table-sort-controls">
+                                <label class="sr-only" for="samm-history-sort">Ordenar historial</label>
+                                <select id="samm-history-sort" data-samm-table-sort-field="history">
+                                    <option value="regional|text">Regional</option>
+                                    <option value="fechaDespacho|date">Fecha despacho</option>
+                                    <option value="fechaRegistro|date">Fecha registro SAMM</option>
+                                    <option value="ott|text">OTT</option>
+                                    <option value="sol|number">SOL</option>
+                                    <option value="cliente|text">Cliente</option>
+                                    <option value="estadoSol|text">Estado SOL</option>
+                                    <option value="imei|number">IMEI</option>
+                                    <option value="modelo|text">Modelo</option>
+                                    <option value="registradoPor|text">Registrado por</option>
+                                </select>
+                                <div class="samm-sort-direction-group">
+                                    <button type="button" class="btn-secondary samm-sort-direction" data-samm-table-sort-direction="asc" data-samm-sort-table="history">A–Z</button>
+                                    <button type="button" class="btn-secondary samm-sort-direction" data-samm-table-sort-direction="desc" data-samm-sort-table="history">Z–A</button>
+                                </div>
+                            </div>
+                            <div class="samm-table-filter-control">
+                                <label class="sr-only" for="samm-history-filter">Buscar en el historial</label>
+                                <input type="search" id="samm-history-filter" class="samm-table-filter" data-samm-table-filter="history"
+                                    placeholder="Buscar OTT, SOL, regional, cliente, IMEI o modelo..." autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="catalog-table-wrap">
+                            <table class="catalog-table samm-dispatch-table samm-dispatch-history-table">
+                                <thead><tr>
+                                    <th>OTT</th><th>SOL</th><th>Regional</th><th>Cliente</th><th>Estado SOL</th>
+                                    <th>Fecha registro</th><th>IMEI</th><th>Modelo</th><th>Fecha despacho</th><th>Registrado por</th>
+                                </tr></thead>
+                                <tbody id="samm-dispatch-history-body"><tr><td colspan="10">Aún no hay registros de despachos.</td></tr></tbody>
+                            </table>
+                        </div>
+                        <div class="samm-dispatch-pagination" aria-label="Paginación del historial de despachos">
+                            <span id="samm-dispatch-history-page-info">Mostrando 0–0 de 0 · Página 1 de 1</span>
+                            <div>
+                                <button type="button" class="btn-secondary" id="samm-dispatch-history-previous" disabled>Anterior</button>
+                                <button type="button" class="btn-secondary" id="samm-dispatch-history-next" disabled>Siguiente</button>
+                            </div>
+                        </div>
+                    </section>
+                    <section class="samm-dispatch-analytics" aria-labelledby="samm-dispatch-analytics-title">
+                        <div class="samm-analytics-heading">
+                            <h2 id="samm-dispatch-analytics-title">Analítica de despachos</h2>
+                            <p>Indicadores calculados a partir del reporte SAMM y del historial de esta app.</p>
+                        </div>
+                        <div class="samm-analytics-kpis">
+                            <article class="kpi-card kpi-stock">
+                                <span>Total despachos (SOL)</span>
+                                <strong id="samm-analytics-dispatched">—</strong>
+                            </article>
+                            <article class="kpi-card kpi-requests">
+                                <span>OT/SOL registradas</span>
+                                <strong id="samm-analytics-registered">—</strong>
+                            </article>
+                            <article class="kpi-card kpi-alerts">
+                                <span>SOL abiertas</span>
+                                <strong id="samm-analytics-open">—</strong>
+                            </article>
+                            <article class="kpi-card kpi-movements">
+                                <span>Antigüedad promedio</span>
+                                <strong id="samm-analytics-average">—</strong>
+                                <small id="samm-analytics-average-count">OT/SOL abiertas</small>
+                            </article>
+                        </div>
+                        <div id="samm-dispatch-analytics-charts"></div>
+                        <p class="samm-analytics-note">Los porcentajes mensuales cuentan SOL únicas despachadas; sin fecha de cierre válida se usa la fecha del despacho en la app y, si tampoco existe, se muestra como «Sin fecha». El promedio se calcula entre Fecha de registro y Fecha de cierre para las solicitudes no anuladas con ambas fechas válidas; se excluyen fechas invertidas. Cada SOL se atribuye una sola vez, al primer usuario registrado; los históricos sin usuario asociado no se atribuyen a nadie.</p>
+                    </section>
                 </section>
             </section>
 

@@ -1078,6 +1078,313 @@
     @apply hidden;
   }
 
+  .samm-dispatch-panel {
+    @apply mt-4 w-full p-3 sm:p-4;
+  }
+
+  .samm-dispatch-actions {
+    @apply flex justify-end;
+  }
+
+  #samm-dispatch-refresh {
+    @apply min-h-8 px-3 py-1 text-xs font-bold;
+  }
+
+  .samm-dispatch-panel button:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+
+  .samm-dispatch-panel .reports-feedback.is-error {
+    @apply rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800;
+  }
+
+  .samm-dispatch-subpanel,
+  .samm-dispatch-history {
+    @apply mt-3 min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4;
+  }
+
+  .samm-dispatch-subpanel h2,
+  .samm-dispatch-history h2 {
+    @apply mb-3 text-base font-bold text-slate-900;
+  }
+
+  .samm-table-heading {
+    @apply flex flex-wrap items-baseline justify-between gap-2;
+  }
+
+  .samm-table-heading h2 {
+    @apply mb-2;
+  }
+
+  #samm-dispatch-status-summary {
+    @apply text-xs font-semibold text-slate-500;
+  }
+
+  .samm-table-toolbar {
+    @apply mb-3 grid items-center gap-2;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .samm-table-toolbar--history {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 360px);
+  }
+
+  .samm-table-filter-control {
+    min-width: 0;
+  }
+
+  .samm-table-toolbar label {
+    @apply text-xs font-semibold text-slate-600;
+  }
+
+  .samm-table-toolbar input {
+    @apply min-h-9 w-full max-w-none rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900;
+  }
+
+  .samm-table-sort-controls {
+    @apply flex min-w-0 items-center gap-1.5;
+  }
+
+  .samm-table-toolbar select {
+    @apply min-h-9 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900;
+    width: clamp(7rem, 15vw, 12rem);
+  }
+
+  .samm-sort-direction-group {
+    @apply flex shrink-0 flex-nowrap items-center gap-1;
+  }
+
+  .samm-sort-direction {
+    @apply m-0 inline-flex min-h-8 w-auto shrink-0 items-center justify-center whitespace-nowrap px-2 py-1 text-[11px] font-bold;
+  }
+
+  .samm-dispatch-assignment-panel .samm-table-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .samm-dispatch-assignment-panel {
+    @apply mt-4;
+  }
+
+  .samm-dispatch-assignment-panel #samm-dispatch-submit {
+    @apply mt-3 min-h-10 px-4 py-2 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .samm-assignment-help {
+    @apply mb-3 text-xs text-slate-500;
+  }
+
+  .samm-imei-search {
+    @apply min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400;
+  }
+
+  .samm-imei-suggestion-list {
+    @apply mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-sm;
+  }
+
+  .samm-imei-suggestion {
+    @apply flex w-full flex-wrap justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-3 py-2 text-left text-xs text-slate-700 last:border-0 hover:bg-blue-50;
+  }
+
+  .samm-imei-suggestion strong {
+    @apply font-bold text-slate-900;
+  }
+
+  .samm-imei-hint {
+    @apply mt-1 text-xs text-slate-500;
+  }
+
+  .samm-dispatch-checkbox {
+    @apply h-4 w-4 accent-red-600;
+  }
+
+  .samm-assignment-remove {
+    @apply min-h-9 px-3 py-1 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .samm-assignment-error {
+    @apply mt-1 text-xs text-red-700;
+  }
+
+  .samm-dispatch-pagination {
+    @apply mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-xs text-slate-600;
+  }
+
+  .samm-dispatch-pagination > div {
+    @apply flex gap-2;
+  }
+
+  .samm-dispatch-pagination button {
+    @apply min-h-8 px-3 py-1 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .samm-dispatch-history {
+    @apply mt-4;
+  }
+
+  .samm-dispatch-history-heading {
+    @apply mb-2 flex flex-wrap items-center justify-between gap-2;
+  }
+
+  .samm-dispatch-history-heading h2 {
+    @apply mb-0;
+  }
+
+  .samm-history-export {
+    @apply inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-xs font-semibold;
+  }
+
+  .samm-dispatch-analytics {
+    @apply mt-4 min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4;
+  }
+
+  .samm-analytics-heading h2 {
+    @apply mb-1 text-base font-bold text-slate-900;
+  }
+
+  .samm-analytics-heading p,
+  .samm-analytics-note {
+    @apply text-xs leading-relaxed text-slate-500;
+  }
+
+  .samm-analytics-kpis {
+    @apply mt-4 grid grid-cols-4 gap-3;
+  }
+
+  .samm-analytics-kpis .kpi-card {
+    @apply p-3;
+  }
+
+  .samm-analytics-kpis .kpi-card > span {
+    @apply min-h-8 leading-4;
+  }
+
+  .samm-analytics-kpis .kpi-card > strong {
+    @apply text-2xl;
+  }
+
+  .samm-analytics-kpis .kpi-card > small {
+    @apply block text-xs text-slate-500;
+  }
+
+  .samm-dispatch-chart-grid {
+    @apply mt-4 grid grid-cols-2 items-start gap-4;
+  }
+
+  .samm-dispatch-chart-panel {
+    @apply min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 p-4;
+  }
+
+  .samm-dispatch-chart-panel h3 {
+    @apply mb-1 text-sm font-bold text-slate-900;
+  }
+
+  .samm-dispatch-chart-panel > p {
+    @apply mb-2 min-h-8 text-xs leading-relaxed text-slate-500;
+  }
+
+  .samm-dispatch-chart {
+    width: 100%;
+    height: 280px;
+    min-width: 0;
+  }
+
+  .samm-dispatch-resolver-links {
+    @apply flex flex-wrap justify-center gap-2;
+  }
+
+  .samm-dispatch-resolver-links a {
+    @apply rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-cyan-800 transition hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700;
+  }
+
+  .samm-analytics-note {
+    @apply mb-0 mt-3;
+  }
+
+  .samm-dispatch-table {
+    @apply text-sm;
+  }
+
+  .samm-approved-table {
+    @apply min-w-[1000px];
+  }
+
+  .samm-assignment-table {
+    @apply min-w-[640px];
+  }
+
+  .samm-dispatch-history-table {
+    @apply min-w-[1000px];
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-subpanel,
+  :root[data-theme="dark"] #app-screen .samm-dispatch-history,
+  :root[data-theme="dark"] #app-screen .samm-dispatch-analytics {
+    @apply border-slate-700 bg-slate-900;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-subpanel h2,
+  :root[data-theme="dark"] #app-screen .samm-dispatch-history h2,
+  :root[data-theme="dark"] #app-screen .samm-analytics-heading h2 {
+    @apply text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-analytics-heading p,
+  :root[data-theme="dark"] #app-screen .samm-analytics-note,
+  :root[data-theme="dark"] #app-screen .samm-dispatch-chart-panel > p,
+  :root[data-theme="dark"] #app-screen .samm-analytics-kpis .kpi-card > small {
+    @apply text-slate-300;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-chart-panel {
+    @apply border-slate-700 bg-slate-800/70;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-chart-panel h3 {
+    @apply text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-resolver-links a {
+    @apply border-slate-600 text-cyan-300 hover:bg-slate-700;
+  }
+
+  :root[data-theme="dark"] #app-screen #samm-dispatch-status-summary,
+  :root[data-theme="dark"] #app-screen .samm-table-toolbar label,
+  :root[data-theme="dark"] #app-screen .samm-assignment-help,
+  :root[data-theme="dark"] #app-screen .samm-imei-hint {
+    @apply text-slate-300;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-table-toolbar input,
+  :root[data-theme="dark"] #app-screen .samm-table-toolbar select,
+  :root[data-theme="dark"] #app-screen .samm-imei-search {
+    @apply border-slate-700 bg-slate-800 text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-imei-suggestion-list {
+    @apply border-slate-700 bg-slate-900;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-imei-suggestion {
+    @apply border-slate-700 text-slate-200 hover:bg-slate-800;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-imei-suggestion strong {
+    @apply text-slate-100;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-pagination {
+    @apply border-slate-700 text-slate-300;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-assignment-error {
+    @apply text-red-300;
+  }
+
+  :root[data-theme="dark"] #app-screen .samm-dispatch-panel .reports-feedback.is-error {
+    @apply border-red-900 bg-red-950/50 text-red-100;
+  }
+
   .btn-primary {
     @apply bg-g4s-red hover:bg-g4s-darkred;
   }
@@ -3489,9 +3796,27 @@
   .supplier-lead-records-grid {
     @apply grid-cols-1;
   }
+
+  .samm-analytics-kpis {
+    @apply grid-cols-2;
+  }
 }
 
 @media (max-width: 640px) {
+  .samm-table-toolbar,
+  .samm-table-toolbar--history {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .samm-table-sort-controls {
+    max-width: 100%;
+  }
+
+  .samm-table-sort-controls select {
+    flex: 1;
+    width: auto;
+  }
+
   .request-draft-row,
   .request-draft-row.is-communications:not(.is-multiple),
   .request-draft-row.is-multiple {
@@ -3518,8 +3843,13 @@
 
   .monthly-expense-controls,
   .monthly-expense-kpis,
-  .monthly-expense-chart-grid {
+  .monthly-expense-chart-grid,
+  .samm-dispatch-chart-grid {
     @apply grid-cols-1;
+  }
+
+  .samm-analytics-kpis {
+    @apply grid-cols-2 gap-2;
   }
 
   .repair-cost-form {

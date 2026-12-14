@@ -30,6 +30,9 @@ var CONFIG = {
   equipmentSheet: "Inventario de celulares",
   equipmentHistorySheet: "Historial de celulares",
   equipmentArchiveSheet: "Celulares archivados",
+  samOtsSheet: "Pegar_GestionOts",
+  equipmentDispatchesSheet: "Despachos equipos",
+  equipmentDispatchHeaders: ["ID_Despacho", "Fecha_Despacho", "Mes_Despacho", "Fecha_Registro_App", "OTT", "SOL", "Cliente", "Region", "Ciudad", "Tipo_Servicio", "Fecha_Registro_OT", "Fecha_Cierre_OT", "Estado_OT", "Estado_SOL", "Dias_Gestion", "IMEI", "ID_Equipo", "Modelo", "Registrado_Por"],
   radiosSheet: "Inventario radios",
   radioArchiveSheet: "Radios archivados",
   radioAccessoriesSheet: "Inventario accesorios radios",
@@ -173,6 +176,8 @@ function doPost(e) {
     if (action === "guardar_costo_reparacion") return saveRepairCost_(data, session);
     if (action === "obtener_solicitudes") return getRequests_(data, session);
     if (action === "obtener_equipos") return getEquipment_(session);
+    if (action === "obtener_despachos_samm") return getSamEquipmentDispatchData_(session);
+    if (action === "registrar_despacho_samm") return registerSamEquipmentDispatch_(data, session);
     if (action === "obtener_radios") return getRadios_(session);
     if (action === "importar_radios_excel") return importRadiosWorkbook_(data, session);
     if (action === "registrar_radio") return registerRadio_(data, session);
@@ -3357,6 +3362,686 @@ function getEquipment_(session) {
       };
     }).reverse();
   return json_({ status: "success", data: equipment, estados: CONFIG.equipmentStatuses });
+}
+
+function getSamEquipmentDispatchData_(session) {
+  var source = readSamOtsSource_();
+  var dispatchSheet = equipmentDispatchSheet_();
+  var dispatchRows = dispatchSheet.getDataRange().getValues();
+  var managedKeys = new Set(dispatchRows.slice(1).map(function(row) {
+    return clean_(row[4], 100) + "\u0000" + clean_(row[5], 50);
+  }));
+  var approved = [];
+  var dispatched = [];
+  source.records.forEach(function(record) {
+    if (isCancelledSamOtsRecord_(record)) return;
+    var status = normalizeSamOtsStatus_(record.estadoSol);
+    if (status === "aprobado" &&
+        normalizeSamOtsStatus_(record.estadoOt) === "aprobada" &&
+        !managedKeys.has(record.ott + "\u0000" + record.sol)) {
+      approved.push(publicSamOtsRecord_(record));
+    }
+    if (status === "despachado") dispatched.push(publicSamOtsRecord_(record));
+  });
+
+  var dispatches = dispatchRows.slice(1).filter(function(row) {
+    return clean_(row[0], 100);
+  }).map(publicEquipmentDispatchRecord_);
+  var analytics = summarizeSamOtsDispatchAnalytics_(source.records, dispatches);
+
+  var equipmentSheet = equipmentSheet_();
+  var equipmentRows = equipmentSheet.getDataRange().getValues();
+  var equipmentDisplayRows = equipmentSheet.getDataRange().getDisplayValues();
+  var availableEquipment = [];
+  for (var i = 1; i < equipmentRows.length; i++) {
+    var row = equipmentRows[i];
+    var displayRow = equipmentDisplayRows[i] || [];
+    var id = clean_(row[0], 100);
+    var imei = equipmentImei_(row[9], displayRow[9]);
+    if (!id || canonicalEquipmentStatus_(row[5]) !== "Disponible" || !/^\d{15}$/.test(imei)) continue;
+    availableEquipment.push({
+      id: id,
+      imei: imei,
+      modelo: clean_(row[2], 100),
+      ubicacionSam: clean_(row[10], 200)
+    });
+  }
+
+  return json_({
+    status: "success",
+    data: {
+      fuenteTieneFilas: source.records.length > 0,
+      aprobadas: uniqueSamOtsRecords_(approved),
+      despachadas: uniqueSamOtsRecords_(dispatched),
+      despachos: dispatches,
+      analytics: analytics,
+      equiposDisponibles: availableEquipment
+    }
+  });
+}
+
+// Historical resolver attribution only; these SOLs are not equipment dispatch records.
+var HISTORICAL_SAM_SOL_RESOLVERS_ = {
+  "14094": "josue.perez",
+  "14136": "josue.perez",
+  "14137": "josue.perez",
+  "14272": "josue.perez",
+  "14274": "josue.perez",
+  "14276": "josue.perez",
+  "14279": "josue.perez",
+  "14286": "josue.perez",
+  "14300": "josue.perez",
+  "14306": "josue.perez",
+  "14389": "josue.perez",
+  "14393": "josue.perez",
+  "14409": "josue.perez",
+  "14413": "josue.perez",
+  "14414": "josue.perez",
+  "14445": "josue.perez",
+  "14468": "josue.perez",
+  "14470": "josue.perez",
+  "14474": "josue.perez",
+  "14570": "josue.perez",
+  "14662": "josue.perez",
+  "14752": "josue.perez",
+  "14758": "josue.perez",
+  "14780": "josue.perez",
+  "14783": "josue.perez",
+  "14835": "josue.perez",
+  "14846": "josue.perez",
+  "14850": "josue.perez",
+  "14857": "josue.perez",
+  "14860": "josue.perez",
+  "14862": "josue.perez",
+  "14921": "josue.perez",
+  "14924": "josue.perez",
+  "14925": "josue.perez",
+  "14931": "josue.perez",
+  "14933": "josue.perez",
+  "14934": "josue.perez",
+  "14949": "josue.perez",
+  "14989": "josue.perez",
+  "14999": "josue.perez",
+  "15008": "josue.perez",
+  "15009": "josue.perez",
+  "15011": "josue.perez",
+  "15017": "josue.perez"
+};
+
+function summarizeSamOtsDispatchAnalytics_(records, appDispatches, asOfDate) {
+  var managementReferenceDate = Object.prototype.toString.call(asOfDate) === "[object Date]" &&
+    !isNaN(asOfDate.getTime()) ? asOfDate : new Date();
+  var appDispatchByKey = Object.create(null);
+  appDispatches.forEach(function(dispatch) {
+    appDispatchByKey[dispatch.ott.toLowerCase() + "\u0000" + dispatch.sol.toLowerCase()] = dispatch;
+  });
+
+  var registeredPairs = Object.create(null);
+  var openSols = Object.create(null);
+  var dispatchedSols = Object.create(null);
+  var regionalSols = Object.create(null);
+  var dispatchedSolDates = Object.create(null);
+  var openManagementByPair = Object.create(null);
+
+  records.forEach(function(record) {
+    if (isCancelledSamOtsRecord_(record)) return;
+    var pairKey = record.ott.toLowerCase() + "\u0000" + record.sol.toLowerCase();
+    registeredPairs[pairKey] = true;
+    var solStatus = normalizeSamOtsStatus_(record.estadoSol);
+    var otStatus = normalizeSamOtsStatus_(record.estadoOt);
+    var isOpen = solStatus === "aprobado" && otStatus === "aprobada";
+    var isDispatched = solStatus === "despachado";
+    var managementPeriod = isOpen
+      ? samOtsManagementPeriod_(record, managementReferenceDate)
+      : null;
+    if (managementPeriod) {
+      openManagementByPair[pairKey] = {
+        month: Utilities.formatDate(managementPeriod.registrationDate, Session.getScriptTimeZone(), "yyyy-MM"),
+        days: managementPeriod.days
+      };
+    }
+    if (!isOpen && !isDispatched) return;
+
+    var solKey = record.sol.toLowerCase();
+    var regional = clean_(record.regional, 100) || "Sin regional";
+    var regionalKey = regional.toLowerCase() + "\u0000" + solKey;
+    var regionalEntry = regionalSols[regionalKey] || {
+      regional: regional,
+      sol: solKey,
+      estado: ""
+    };
+    if (isDispatched) {
+      regionalEntry.estado = "despachadas";
+      dispatchedSols[solKey] = true;
+    } else {
+      openSols[solKey] = true;
+      if (regionalEntry.estado !== "despachadas") regionalEntry.estado = "abiertas";
+    }
+    regionalSols[regionalKey] = regionalEntry;
+
+    if (!isDispatched) return;
+    var appDispatch = appDispatchByKey[pairKey];
+    var closeDate = parseSamAnalyticsDate_(record.fechaCierreRaw, record.fechaCierre);
+    var dispatchDate = closeDate;
+    if (!dispatchDate && appDispatch) {
+      dispatchDate = parseSamAnalyticsDate_(appDispatch.fechaDespacho, appDispatch.fechaDespacho) ||
+        parseSamAnalyticsDate_(appDispatch.fechaRegistroApp, appDispatch.fechaRegistroApp);
+    }
+    var monthKey = dispatchDate
+      ? Utilities.formatDate(dispatchDate, Session.getScriptTimeZone(), "yyyy-MM")
+      : "Sin fecha";
+    var previousSolDate = dispatchedSolDates[solKey];
+    if (!previousSolDate || (dispatchDate && (!previousSolDate.date || dispatchDate > previousSolDate.date))) {
+      dispatchedSolDates[solKey] = { month: monthKey, date: dispatchDate };
+    }
+  });
+
+  var monthlySolCounts = Object.create(null);
+  Object.keys(dispatchedSolDates).forEach(function(sol) {
+    var month = dispatchedSolDates[sol].month;
+    monthlySolCounts[month] = (monthlySolCounts[month] || 0) + 1;
+  });
+  var totalDispatchedSols = Object.keys(dispatchedSolDates).length;
+  var monthlyPercentages = Object.keys(monthlySolCounts).sort(function(first, second) {
+    if (first === "Sin fecha") return 1;
+    if (second === "Sin fecha") return -1;
+    return first.localeCompare(second);
+  }).map(function(month) {
+    var count = monthlySolCounts[month];
+    return {
+      mes: month,
+      solicitudes: count,
+      porcentaje: totalDispatchedSols ? count / totalDispatchedSols * 100 : 0
+    };
+  });
+
+  var monthlyManagement = Object.create(null);
+  var openManagementDays = [];
+  Object.keys(openManagementByPair).forEach(function(pairKey) {
+    var entry = openManagementByPair[pairKey];
+    var month = monthlyManagement[entry.month] || { mes: entry.month, totalDias: 0, casos: 0 };
+    month.totalDias += entry.days;
+    month.casos++;
+    monthlyManagement[entry.month] = month;
+    openManagementDays.push(entry.days);
+  });
+  var averageByMonth = Object.keys(monthlyManagement).sort(function(first, second) {
+    if (first === "Sin fecha") return 1;
+    if (second === "Sin fecha") return -1;
+    return first.localeCompare(second);
+  }).map(function(month) {
+    var entry = monthlyManagement[month];
+    return {
+      mes: month,
+      promedioDias: entry.casos ? entry.totalDias / entry.casos : 0,
+      casos: entry.casos
+    };
+  });
+
+  var regionalCounts = Object.keys(regionalSols).reduce(function(groups, key) {
+    var entry = regionalSols[key];
+    var group = groups[entry.regional] || {
+      regional: entry.regional,
+      solAbiertas: 0,
+      solDespachadas: 0,
+      totalSols: 0
+    };
+    group.totalSols++;
+    if (entry.estado === "despachadas") group.solDespachadas++;
+    if (entry.estado === "abiertas") group.solAbiertas++;
+    groups[entry.regional] = group;
+    return groups;
+  }, Object.create(null));
+  var resolverBySol = Object.create(null);
+  appDispatches.forEach(function(dispatch) {
+    var user = clean_(dispatch.registradoPor, 100);
+    var sol = clean_(dispatch.sol, 50).toLowerCase();
+    if (!user || !sol) return;
+    var registeredAt = parseSamAnalyticsDate_(dispatch.fechaRegistroApp, dispatch.fechaRegistroApp);
+    var current = resolverBySol[sol];
+    if (!current || (registeredAt && (!current.registeredAt || registeredAt < current.registeredAt))) {
+      resolverBySol[sol] = { usuario: user, sol: clean_(dispatch.sol, 50), registeredAt: registeredAt };
+    }
+  });
+  Object.keys(HISTORICAL_SAM_SOL_RESOLVERS_).forEach(function(sol) {
+    var key = clean_(sol, 50).toLowerCase();
+    if (resolverBySol[key]) return;
+    var user = clean_(HISTORICAL_SAM_SOL_RESOLVERS_[sol], 100);
+    if (key && user) resolverBySol[key] = { usuario: user, sol: clean_(sol, 50), registeredAt: null };
+  });
+  var resolverCounts = Object.keys(resolverBySol).reduce(function(groups, sol) {
+    var resolver = resolverBySol[sol];
+    var user = resolver.usuario;
+    var key = user.toLowerCase();
+    var group = groups[key] || { usuario: user, sols: 0, solicitudes: [] };
+    group.sols++;
+    group.solicitudes.push(resolver.sol);
+    groups[key] = group;
+    return groups;
+  }, Object.create(null));
+  var resolvers = Object.keys(resolverCounts).map(function(key) {
+    var group = resolverCounts[key];
+    group.solicitudes.sort(function(first, second) {
+      return first.localeCompare(second, undefined, { numeric: true, sensitivity: "base" });
+    });
+    return group;
+  }).sort(function(first, second) {
+    return second.sols - first.sols || first.usuario.localeCompare(second.usuario);
+  });
+
+  return {
+    otsRegistradas: Object.keys(registeredPairs).length,
+    solGestionadas: totalDispatchedSols,
+    solAbiertas: Object.keys(openSols).filter(function(sol) { return !dispatchedSols[sol]; }).length,
+    promedioHistoricoDias: openManagementDays.length
+      ? openManagementDays.reduce(function(total, value) { return total + value; }, 0) / openManagementDays.length
+      : null,
+    casosPromedioHistorico: openManagementDays.length,
+    porcentajesMensuales: monthlyPercentages,
+    promedioMensual: averageByMonth,
+    solPorRegional: Object.keys(regionalCounts).map(function(key) { return regionalCounts[key]; })
+      .sort(function(first, second) { return second.totalSols - first.totalSols || first.regional.localeCompare(second.regional); }),
+    solPorUsuario: resolvers
+  };
+}
+
+function parseSamAnalyticsDate_(value, displayValue) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return new Date(value.getTime());
+  }
+  var text = clean_(displayValue || value, 50);
+  if (!text) return null;
+  var match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,3}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(text);
+  var year;
+  var month;
+  var day;
+  var hour;
+  var minute;
+  var second;
+  var meridiem;
+  var hourText;
+  if (match) {
+    year = Number(match[1]);
+    month = Number(match[2]);
+    day = Number(match[3]);
+    hourText = match[4] || "0";
+    hour = Number(hourText);
+    minute = Number(match[5] || 0);
+    second = Number(match[6] || 0);
+    meridiem = String(match[7] || "").toUpperCase();
+  } else {
+    match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,3}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(text);
+    if (!match) return null;
+    day = Number(match[1]);
+    month = Number(match[2]);
+    year = Number(match[3]);
+    hourText = match[4] || "0";
+    hour = Number(hourText);
+    minute = Number(match[5] || 0);
+    second = Number(match[6] || 0);
+    meridiem = String(match[7] || "").toUpperCase();
+  }
+  if (hourText.length > 2 && hourText.charAt(0) !== "0") return null;
+  if (meridiem && hour > 12) return null;
+  if (meridiem === "PM" && hour < 12) hour += 12;
+  if (meridiem === "AM" && hour === 12) hour = 0;
+  var date = new Date(year, month - 1, day, hour, minute, second);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+      hour > 23 || minute > 59 || second > 59) return null;
+  return date;
+}
+
+function samOtsManagementPeriod_(record, fallbackCloseDate) {
+  var registrationDate = parseSamAnalyticsDate_(record.fechaRegistroRaw, record.fechaRegistro);
+  var closeDate = parseSamAnalyticsDate_(record.fechaCierreRaw, record.fechaCierre);
+  var managementEndDate = closeDate || fallbackCloseDate;
+  if (!registrationDate || !managementEndDate) return null;
+  var timezone = Session.getScriptTimeZone();
+  var registrationDay = Utilities.formatDate(registrationDate, timezone, "yyyy-MM-dd");
+  var closeDay = Utilities.formatDate(managementEndDate, timezone, "yyyy-MM-dd");
+  if (closeDay < registrationDay) return null;
+  var registrationParts = registrationDay.split("-").map(Number);
+  var closeParts = closeDay.split("-").map(Number);
+  return {
+    registrationDate: registrationDate,
+    closeDate: managementEndDate,
+    days: (Date.UTC(closeParts[0], closeParts[1] - 1, closeParts[2]) -
+      Date.UTC(registrationParts[0], registrationParts[1] - 1, registrationParts[2])) / 86400000
+  };
+}
+
+function registerSamEquipmentDispatch_(data, session) {
+  var ott = clean_(data.ott, 100);
+  var sol = clean_(data.sol, 50);
+  var equipmentId = clean_(data.idEquipo, 100);
+  if (!ott || !sol || !equipmentId) throw new Error("Selecciona una OT/SOL aprobada y un IMEI disponible");
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var source = readSamOtsSource_();
+    var request = source.records.find(function(record) {
+      return record.ott === ott && record.sol === sol &&
+        normalizeSamOtsStatus_(record.estadoSol) === "aprobado" &&
+        normalizeSamOtsStatus_(record.estadoOt) === "aprobada" &&
+        !isCancelledSamOtsRecord_(record);
+    });
+    if (!request) throw new Error("La OT debe seguir en estado Aprobada y la SOL en Aprobado en Pegar_GestionOts. Actualiza la lista.");
+
+    var dispatchSheet = equipmentDispatchSheet_();
+    var dispatchRows = dispatchSheet.getDataRange().getValues();
+    var alreadyManaged = dispatchRows.slice(1).some(function(row) {
+      return clean_(row[4], 100) === ott && clean_(row[5], 50) === sol;
+    });
+    if (alreadyManaged) throw new Error("Esta OT/SOL ya fue gestionada en la aplicación.");
+    var equipmentSheet = equipmentSheet_();
+    var equipmentRows = equipmentSheet.getDataRange().getValues();
+    var equipmentDisplayRows = equipmentSheet.getDataRange().getDisplayValues();
+    var equipmentMatch = null;
+    for (var i = 1; i < equipmentRows.length; i++) {
+      if (clean_(equipmentRows[i][0], 100) !== equipmentId) continue;
+      if (equipmentMatch) throw new Error("El ID del equipo aparece más de una vez en el inventario");
+      equipmentMatch = {
+        rowNumber: i + 1,
+        values: equipmentRows[i],
+        display: equipmentDisplayRows[i] || []
+      };
+    }
+    if (!equipmentMatch) throw new Error("El equipo seleccionado ya no está en el inventario activo");
+    if (canonicalEquipmentStatus_(equipmentMatch.values[5]) !== "Disponible") {
+      throw new Error("El equipo seleccionado ya no está Disponible");
+    }
+
+    var imei = equipmentImei_(equipmentMatch.values[9], equipmentMatch.display[9]);
+    if (!/^\d{15}$/.test(imei)) throw new Error("El equipo seleccionado no tiene un IMEI completo de 15 dígitos");
+    var registeredAt = new Date();
+    var dispatchDate = parseSamOtsDate_(request.fechaCierreRaw, request.fechaCierre);
+    if (!dispatchDate) dispatchDate = registeredAt;
+    var monthKey = Utilities.formatDate(dispatchDate, Session.getScriptTimeZone(), "yyyy-MM");
+    var dispatchId = Utilities.getUuid();
+    var row = [
+      dispatchId,
+      dispatchDate,
+      monthKey,
+      registeredAt,
+      request.ott,
+      request.sol,
+      request.cliente,
+      request.regional,
+      request.ciudad,
+      request.tipoServicio,
+      request.fechaRegistroRaw || request.fechaRegistro,
+      request.fechaCierreRaw || request.fechaCierre,
+      request.estadoOt,
+      request.estadoSol,
+      request.diasGestion,
+      imei,
+      equipmentId,
+      clean_(equipmentMatch.values[2], 100),
+      session.usuario
+    ];
+
+    equipmentHistorySheet_();
+    equipmentArchiveSheet_();
+    dispatchSheet.getRange(dispatchSheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+
+    var previousStatus = canonicalEquipmentStatus_(equipmentMatch.values[5]);
+    var updatedEquipmentRow = equipmentMatch.values.slice(0, CONFIG.equipmentHeaders.length);
+    updatedEquipmentRow[5] = "Despachado a puesto";
+    updatedEquipmentRow[7] = registeredAt;
+    updatedEquipmentRow[8] = session.usuario;
+    equipmentSheet.getRange(equipmentMatch.rowNumber, 6).setValue("Despachado a puesto");
+    equipmentSheet.getRange(equipmentMatch.rowNumber, 8, 1, 2).setValues([[registeredAt, session.usuario]]);
+    appendEquipmentHistory_(equipmentId, "", clean_(equipmentMatch.values[2], 100),
+      previousStatus, "Despachado a puesto", session.usuario, registeredAt,
+      "Despacho SAMM " + ott + " / SOL " + sol);
+    archiveEquipmentRow_(equipmentSheet, equipmentMatch.rowNumber, updatedEquipmentRow,
+      "Enviados a puesto", session.usuario);
+
+    return json_({
+      status: "success",
+      data: {
+        id: dispatchId,
+        ott: ott,
+        sol: sol,
+        imei: imei,
+        fechaDespacho: dispatchDate,
+        fechaRegistroApp: registeredAt,
+        modelo: clean_(equipmentMatch.values[2], 100)
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readSamOtsSource_() {
+  var sheet = samOtsSourceSheet_();
+  var rowCount = sheet.getLastRow();
+  var columnCount = sheet.getLastColumn();
+  if (!rowCount || !columnCount) {
+    return { records: [] };
+  }
+
+  var headerLimit = Math.min(rowCount, 20);
+  var headerRows = sheet.getRange(1, 1, headerLimit, columnCount).getDisplayValues();
+  var columns = null;
+  var headerRow = 0;
+  var required = [
+    "ott", "cliente", "regional", "ciudad", "tipoServicio", "fechaRegistro",
+    "fechaCierre", "estadoOt", "sol", "estadoSol", "diasGestion"
+  ];
+  for (var rowIndex = 0; rowIndex < headerRows.length; rowIndex++) {
+    var candidate = samOtsColumns_(headerRows[rowIndex]);
+    if (required.every(function(key) { return candidate[key] >= 0; })) {
+      columns = candidate;
+      headerRow = rowIndex + 1;
+      break;
+    }
+  }
+  if (!columns) {
+    throw new Error("No se reconocen los encabezados de Gestión OTs. Pega el reporte SAMM completo en " +
+      CONFIG.samOtsSheet + " conservando los encabezados originales.");
+  }
+
+  if (rowCount <= headerRow) return { records: [] };
+  var range = sheet.getRange(headerRow + 1, 1, rowCount - headerRow, columnCount);
+  var values = range.getValues();
+  var displayValues = range.getDisplayValues();
+  var records = [];
+  for (var i = 0; i < values.length; i++) {
+    var raw = values[i];
+    var display = displayValues[i] || [];
+    var ott = clean_(display[columns.ott], 100);
+    var sol = clean_(display[columns.sol], 50);
+    if (!ott && !sol) continue;
+    if (!ott || !sol) {
+      throw new Error("La fila " + (headerRow + i + 1) + " de " + CONFIG.samOtsSheet +
+        " debe contener tanto OTT como SOL.");
+    }
+    records.push({
+      ott: ott,
+      sol: sol,
+      cliente: clean_(display[columns.cliente], 200),
+      regional: clean_(display[columns.regional], 100),
+      ciudad: clean_(display[columns.ciudad], 150),
+      tipoServicio: clean_(display[columns.tipoServicio], 200),
+      fechaRegistro: samOtsDisplayDate_(raw[columns.fechaRegistro], display[columns.fechaRegistro]),
+      fechaCierre: samOtsDisplayDate_(raw[columns.fechaCierre], display[columns.fechaCierre]),
+      fechaRegistroRaw: raw[columns.fechaRegistro],
+      fechaCierreRaw: raw[columns.fechaCierre],
+      estadoOt: clean_(display[columns.estadoOt], 100),
+      estadoSol: clean_(display[columns.estadoSol], 100),
+      diasGestion: clean_(display[columns.diasGestion], 50)
+    });
+  }
+  return { records: records };
+}
+
+function samOtsSourceSheet_() {
+  var spreadsheet = mainSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(CONFIG.samOtsSheet);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(CONFIG.samOtsSheet);
+    sheet.getRange(1, 1, 1, 21).setValues([[
+      "OTT", "", "Cliente", "", "", "", "Region", "", "Ciudad", "Tipo Serv.",
+      "Fecha Registro", "", "Fecha cierre", "", "", "estado OT", "SOL", "",
+      "estado SOL", "", "Dias"
+    ]]);
+  }
+  return sheet;
+}
+
+function samOtsColumns_(headers) {
+  var columns = {
+    ott: -1,
+    cliente: -1,
+    regional: -1,
+    ciudad: -1,
+    tipoServicio: -1,
+    fechaRegistro: -1,
+    fechaCierre: -1,
+    estadoOt: -1,
+    sol: -1,
+    estadoSol: -1,
+    diasGestion: -1
+  };
+  headers.forEach(function(header, index) {
+    var key = normalizeSamOtsHeader_(header);
+    if (key === "ott" || key === "ot") columns.ott = index;
+    if (key === "cliente") columns.cliente = index;
+    if (key === "region" || key === "regional") columns.regional = index;
+    if (key === "ciudad") columns.ciudad = index;
+    if (key === "tiposerv" || key === "tipodeservicio" || key === "tiporequerimiento") columns.tipoServicio = index;
+    if (key === "fecharegistro" || key === "fechacreacion") columns.fechaRegistro = index;
+    if (key === "fechacierre") columns.fechaCierre = index;
+    if (key === "estadoot") columns.estadoOt = index;
+    if (key === "sol") columns.sol = index;
+    if (key === "estadosol" || key === "estadodespacho") columns.estadoSol = index;
+    if (key === "dias" || key === "diasgestion") columns.diasGestion = index;
+  });
+  return columns;
+}
+
+function normalizeSamOtsHeader_(value) {
+  return clean_(value, 100).toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+}
+
+function normalizeSamOtsStatus_(value) {
+  return clean_(value, 100).toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+}
+
+function isCancelledSamOtsRecord_(record) {
+  var cancelled = ["anulado", "anulada", "cancelado", "cancelada"];
+  return cancelled.indexOf(normalizeSamOtsStatus_(record.estadoOt)) >= 0 ||
+    cancelled.indexOf(normalizeSamOtsStatus_(record.estadoSol)) >= 0;
+}
+
+function uniqueSamOtsRecords_(records) {
+  var seen = Object.create(null);
+  return records.filter(function(record) {
+    var key = record.ott.toLowerCase() + "\u0000" + record.sol.toLowerCase();
+    if (seen[key]) return false;
+    seen[key] = true;
+    return true;
+  });
+}
+
+function publicSamOtsRecord_(record) {
+  return {
+    ott: record.ott,
+    sol: record.sol,
+    cliente: record.cliente,
+    regional: record.regional,
+    ciudad: record.ciudad,
+    tipoServicio: record.tipoServicio,
+    fechaRegistro: record.fechaRegistro,
+    fechaCierre: record.fechaCierre,
+    estadoOt: record.estadoOt,
+    estadoSol: record.estadoSol,
+    diasGestion: record.diasGestion
+  };
+}
+
+function equipmentDispatchSheet_() {
+  return ensureEquipmentSheet_(CONFIG.equipmentDispatchesSheet, CONFIG.equipmentDispatchHeaders, 0);
+}
+
+function publicEquipmentDispatchRecord_(row) {
+  return {
+    id: clean_(row[0], 100),
+    fechaDespacho: row[1] || "",
+    mesDespacho: clean_(row[2], 7),
+    fechaRegistroApp: row[3] || "",
+    ott: clean_(row[4], 100),
+    sol: clean_(row[5], 50),
+    cliente: clean_(row[6], 200),
+    regional: clean_(row[7], 100),
+    ciudad: clean_(row[8], 150),
+    tipoServicio: clean_(row[9], 200),
+    fechaRegistro: samOtsDisplayDate_(row[10], row[10]),
+    fechaCierre: samOtsDisplayDate_(row[11], row[11]),
+    estadoOt: clean_(row[12], 100),
+    estadoSol: clean_(row[13], 100),
+    diasGestion: clean_(row[14], 50),
+    imei: equipmentImei_(row[15], row[15]),
+    idEquipo: clean_(row[16], 100),
+    modelo: clean_(row[17], 100),
+    registradoPor: clean_(row[18], 100)
+  };
+}
+
+function equipmentImei_(value, displayValue) {
+  if (typeof value === "number" && isFinite(value) && Math.floor(value) === value) {
+    return String(value).padStart(15, "0");
+  }
+  var text = clean_(displayValue || value, 30).replace(/\D/g, "");
+  return /^\d{15}$/.test(text) ? text : "";
+}
+
+function samOtsDisplayDate_(value, displayValue) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm");
+  }
+  return clean_(displayValue || value, 50);
+}
+
+function parseSamOtsDate_(value, displayValue) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return new Date(value.getTime());
+  }
+  var text = clean_(displayValue || value, 50);
+  if (!text) return null;
+  var match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(text);
+  if (!match) {
+    match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(text);
+    if (!match) throw new Error("La Fecha cierre de la OT no tiene un formato reconocido: " + text);
+    var day = Number(match[1]);
+    var month = Number(match[2]);
+    var year = Number(match[3]);
+    var hour = Number(match[4] || 0);
+    var minute = Number(match[5] || 0);
+    var second = Number(match[6] || 0);
+    var meridiem = String(match[7] || "").toUpperCase();
+  } else {
+    year = Number(match[1]);
+    month = Number(match[2]);
+    day = Number(match[3]);
+    hour = Number(match[4] || 0);
+    minute = Number(match[5] || 0);
+    second = Number(match[6] || 0);
+    meridiem = String(match[7] || "").toUpperCase();
+  }
+  if (meridiem === "PM" && hour < 12) hour += 12;
+  if (meridiem === "AM" && hour === 12) hour = 0;
+  var date = new Date(year, month - 1, day, hour, minute, second);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+      hour > 23 || minute > 59 || second > 59) {
+    throw new Error("La Fecha cierre de la OT no es válida: " + text);
+  }
+  return date;
 }
 
 function getRadios_(session) {

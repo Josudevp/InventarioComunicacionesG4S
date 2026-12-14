@@ -282,6 +282,46 @@ function response(output) {
   return JSON.parse(output.content);
 }
 
+function samOtsRow({
+  ott = 'OTT - 100',
+  sol = '15000',
+  estadoOt = 'Aprobada',
+  estadoSol = 'Aprobado',
+  fechaCierre = '2026-10-25 10:00'
+} = {}) {
+  const row = Array(21).fill('');
+  row[0] = ott;
+  row[2] = 'Cliente';
+  row[6] = 'Regional';
+  row[8] = 'Ciudad';
+  row[9] = '01 Requerimiento elementos comunicación';
+  row[10] = '2026-10-20 09:00';
+  row[12] = fechaCierre;
+  row[15] = estadoOt;
+  row[16] = sol;
+  row[18] = estadoSol;
+  row[20] = '5';
+  return row;
+}
+
+function writeSamOtsSource(spreadsheet, sheetName, rows) {
+  const headers = Array(21).fill('');
+  headers[0] = 'OTT';
+  headers[2] = 'Cliente';
+  headers[6] = 'Region';
+  headers[8] = 'Ciudad';
+  headers[9] = 'Tipo Serv.';
+  headers[10] = 'Fecha Registro';
+  headers[12] = 'Fecha cierre';
+  headers[15] = 'estado OT';
+  headers[16] = 'SOL';
+  headers[18] = 'estado SOL';
+  headers[20] = 'Dias';
+  const sheet = spreadsheet.insertSheet(sheetName);
+  sheet.getRange(1, 1, rows.length + 1, headers.length).setValues([headers, ...rows]);
+  return sheet;
+}
+
 function stockFor(spreadsheet, sku) {
   const inventory = spreadsheet.getSheetByName('Inventario accesorios');
   const row = inventory.rows.findIndex(values => values[0] === sku) + 1;
@@ -1578,6 +1618,303 @@ test('returned phones register by IMEI and retain state transition history', () 
   assert.equal(history.getRange(3, 9).getValue(), 'BUEN ESTADO');
   assert.equal(history.getRange(4, 6).getValue(), 'Enviados CAP');
   assert.equal(history.getRange(4, 7).getValue(), 'Disponible');
+});
+
+test('SAMM dispatch reader separates approved, dispatched, cancelled, and other SOL states', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-read-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow(),
+    samOtsRow({ ott: 'OTT - 101', sol: '15001', estadoSol: 'Anulado' }),
+    samOtsRow({ ott: 'OTT - 102', sol: '15002', estadoOt: 'Recibido a Satisfaccion', estadoSol: 'Despachado' }),
+    samOtsRow({ ott: 'OTT - 103', sol: '15003', estadoSol: 'Finalizado' }),
+    samOtsRow({ ott: 'OTT - 104', sol: '15004', estadoOt: 'Cancelada' }),
+    samOtsRow({ ott: 'OTT - 105', sol: '15005', estadoOt: 'Recibido a Satisfaccion' }),
+    samOtsRow({ ott: 'OTT - 106', sol: '15006', estadoOt: 'Aprobado' }),
+    samOtsRow({ ott: 'OTT - 107', sol: '15007' })
+  ]);
+  const priorDispatch = context.equipmentDispatchSheet_();
+  const priorDispatchRow = Array(context.CONFIG.equipmentDispatchHeaders.length).fill('');
+  priorDispatchRow[0] = 'dispatch-existing';
+  priorDispatchRow[4] = 'OTT - 107';
+  priorDispatchRow[5] = '15007';
+  priorDispatch.getRange(2, 1, 1, priorDispatchRow.length).setValues([priorDispatchRow]);
+  context.equipmentSheet_().getRange(2, 1, 2, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-available', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315130', 'BODEGA'],
+    ['phone-damaged', '2026-10-01', 'MOTO G24', '', 'PANTALLA ROTA', 'Dañado', 'op', new Date(), 'op', '354696572315131', 'BODEGA']
+  ]);
+
+  const result = response(context.doPost({
+    postData: { contents: JSON.stringify({ action: 'obtener_despachos_samm', token }) }
+  }));
+
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.data.aprobadas.map(item => item.ott), ['OTT - 100']);
+  assert.deepEqual(result.data.despachadas.map(item => item.ott), ['OTT - 102']);
+  assert.equal(result.data.despachadas[0].fechaRegistro, '2026-10-20 09:00');
+  assert.equal(result.data.despachadas[0].regional, 'Regional');
+  assert.deepEqual(result.data.despachos.map(item => item.ott), ['OTT - 107']);
+  assert.deepEqual(result.data.equiposDisponibles.map(item => item.imei), ['354696572315130']);
+  assert.equal(result.data.analytics.solGestionadas, 1);
+  assert.equal(result.data.analytics.solAbiertas, 2);
+  assert.equal(result.data.analytics.promedioHistoricoDias, 5);
+  assert.equal(result.data.despachadas[0].estadoSol, 'Despachado');
+});
+
+test('SAMM dispatch analytics summarizes monthly percentages, regional SOLs, management time, and app users', () => {
+  const { context } = createRuntime();
+  const records = [
+    {
+      ott: 'OTT-1', sol: '100', regional: 'Centro', estadoOt: 'Aprobada', estadoSol: 'Aprobado',
+      fechaRegistro: '2026-10-01 10:00', fechaRegistroRaw: '2026-10-01 10:00',
+      fechaCierre: '', fechaCierreRaw: '', diasGestion: ''
+    },
+    {
+      ott: 'OTT-2', sol: '200', regional: 'Centro', estadoOt: 'Recibido a Satisfacción', estadoSol: 'Despachado',
+      fechaRegistro: '2026-10-09 10:00', fechaRegistroRaw: '2026-10-09 10:00',
+      fechaCierre: '2026-10-10 10:00', fechaCierreRaw: '2026-10-10 10:00', diasGestion: '-46335'
+    },
+    {
+      ott: 'OTT-2-extra', sol: '200', regional: 'Centro', estadoOt: 'Aprobada', estadoSol: 'Aprobado',
+      fechaCierre: '', fechaCierreRaw: '', diasGestion: ''
+    },
+    {
+      ott: 'OTT-3', sol: '300', regional: 'Oriente', estadoOt: 'Recibido a Satisfacción', estadoSol: 'Despachado',
+      fechaCierre: 'sin fecha válida', fechaCierreRaw: 'sin fecha válida', diasGestion: '20'
+    },
+    {
+      ott: 'OTT-4', sol: '400', regional: 'Oriente', estadoOt: 'Aprobada', estadoSol: 'Aprobado',
+      fechaRegistro: '2026-11-09 12:00', fechaRegistroRaw: '2026-11-09 12:00',
+      fechaCierre: '', fechaCierreRaw: '', diasGestion: ''
+    },
+    {
+      ott: 'OTT-6', sol: '600', regional: 'Norte', estadoOt: 'Recibido a Satisfacción', estadoSol: 'Despachado',
+      fechaCierre: 'fecha ilegible', fechaCierreRaw: 'fecha ilegible', diasGestion: '25'
+    },
+    {
+      ott: 'OTT-7', sol: '700', regional: 'Norte', estadoOt: 'Recibido a Satisfacción', estadoSol: 'Despachado',
+      fechaRegistro: '2026-11-10 08:00', fechaRegistroRaw: '2026-11-10 08:00',
+      fechaCierre: '2026-11-12 08:00', fechaCierreRaw: '2026-11-12 08:00', diasGestion: '-46335'
+    },
+    {
+      ott: 'OTT-8', sol: '800', regional: 'Norte', estadoOt: 'Recibido a Satisfacción',
+      estadoSol: 'Recibido a Satisfaccion', fechaRegistro: '2026-11-09 08:00',
+      fechaRegistroRaw: '2026-11-09 08:00', fechaCierre: '2026-11-12 08:00',
+      fechaCierreRaw: '2026-11-12 08:00', diasGestion: '-46335'
+    },
+    {
+      ott: 'OTT-9', sol: '900', regional: 'Norte', estadoOt: 'Recibido a Satisfacción',
+      estadoSol: 'Recibido a Satisfaccion', fechaRegistro: '2026-11-15 08:00',
+      fechaRegistroRaw: '2026-11-15 08:00', fechaCierre: '2026-11-12 08:00',
+      fechaCierreRaw: '2026-11-12 08:00', diasGestion: '3'
+    },
+    {
+      ott: 'OTT-5', sol: '500', regional: 'Centro', estadoOt: 'Anulada', estadoSol: 'Aprobado',
+      fechaRegistro: '2026-10-01 10:00', fechaRegistroRaw: '2026-10-01 10:00',
+      fechaCierre: '', fechaCierreRaw: '', diasGestion: ''
+    }
+  ];
+  const appDispatches = [
+    {
+      ott: 'OTT-2', sol: '200', fechaRegistroApp: new Date('2026-10-10T09:00:00'), registradoPor: 'Ana'
+    },
+    {
+      ott: 'OTT-2-extra', sol: '200', fechaRegistroApp: new Date('2026-10-10T10:00:00'), registradoPor: 'Beto'
+    },
+    {
+      ott: 'OTT-3', sol: '300', fechaDespacho: new Date('2026-11-12T10:00:00'),
+      fechaRegistroApp: new Date('2026-11-12T11:00:00'), registradoPor: 'Ana'
+    },
+    { ott: 'OTT-1', sol: '100', registradoPor: '' }
+  ];
+
+  const analytics = JSON.parse(JSON.stringify(
+    context.summarizeSamOtsDispatchAnalytics_(records, appDispatches, new Date('2026-11-12T12:01:00.000Z'))
+  ));
+
+  assert.equal(analytics.otsRegistradas, 9);
+  assert.equal(analytics.solGestionadas, 4);
+  assert.equal(analytics.solAbiertas, 2);
+  assert.equal(analytics.promedioHistoricoDias, 22.5);
+  assert.equal(analytics.casosPromedioHistorico, 2);
+  assert.deepEqual(analytics.porcentajesMensuales.map(item => [item.mes, item.solicitudes]), [
+    ['2026-10', 1],
+    ['2026-11', 2],
+    ['Sin fecha', 1]
+  ]);
+  assert.deepEqual(analytics.promedioMensual.map(item => [item.mes, item.promedioDias, item.casos]), [
+    ['2026-10', 42, 1],
+    ['2026-11', 3, 1]
+  ]);
+  assert.ok(Math.abs(analytics.porcentajesMensuales[0].porcentaje - 25) < 0.001);
+  assert.ok(Math.abs(analytics.porcentajesMensuales[1].porcentaje - 50) < 0.001);
+  assert.ok(Math.abs(analytics.porcentajesMensuales[2].porcentaje - 25) < 0.001);
+  assert.deepEqual(analytics.solPorRegional.map(item => [item.regional, item.solAbiertas, item.solDespachadas]), [
+    ['Centro', 1, 1],
+    ['Norte', 0, 2],
+    ['Oriente', 1, 1]
+  ]);
+  assert.deepEqual(analytics.solPorUsuario, [
+    {
+      usuario: 'josue.perez',
+      sols: 44,
+      solicitudes: [
+        '14094', '14136', '14137', '14272', '14274', '14276', '14279', '14286',
+        '14300', '14306', '14389', '14393', '14409', '14413', '14414', '14445',
+        '14468', '14470', '14474', '14570', '14662', '14752', '14758', '14780',
+        '14783', '14835', '14846', '14850', '14857', '14860', '14862', '14921',
+        '14924', '14925', '14931', '14933', '14934', '14949', '14989', '14999',
+        '15008', '15009', '15011', '15017'
+      ]
+    },
+    { usuario: 'Ana', sols: 2, solicitudes: ['200', '300'] }
+  ]);
+});
+
+test('SAMM analytics adds historical resolver SOLs once and preserves app session attribution', () => {
+  const { context } = createRuntime();
+  const analytics = context.summarizeSamOtsDispatchAnalytics_([], [{
+    ott: 'OTT-14393',
+    sol: '14393',
+    registradoPor: 'Ana',
+    fechaRegistroApp: new Date('2026-10-10T09:00:00')
+  }]);
+  const users = Object.fromEntries(analytics.solPorUsuario.map(entry => [entry.usuario, entry]));
+
+  assert.equal(users['josue.perez'].sols, 43);
+  assert.equal(users['josue.perez'].solicitudes.length, 43);
+  assert.ok(!users['josue.perez'].solicitudes.includes('14393'));
+  assert.deepEqual(Array.from(users.Ana.solicitudes), ['14393']);
+});
+
+test('SAMM analytics parses padded AM times and computes the full registration-to-close period', () => {
+  const { context } = createRuntime();
+  const period = context.samOtsManagementPeriod_({
+    fechaRegistro: '13/11/2026 010:08:00 AM',
+    fechaRegistroRaw: '13/11/2026 010:08:00 AM',
+    fechaCierre: '07/12/2026 17:55',
+    fechaCierreRaw: '07/12/2026 17:55'
+  });
+
+  assert.ok(period);
+  assert.equal(period.days, 24);
+});
+
+test('SAMM open management age uses calendar days through the reference date', () => {
+  const { context } = createRuntime();
+  const period = context.samOtsManagementPeriod_({
+    fechaRegistro: '2026-10-01 12:00',
+    fechaRegistroRaw: '2026-10-01 12:00',
+    fechaCierre: '',
+    fechaCierreRaw: ''
+  }, new Date('2026-12-12T12:01:00.000Z'));
+
+  assert.ok(period);
+  assert.equal(period.days, 72);
+});
+
+test('SAMM dispatch registration archives only an available phone and preserves its dispatch record', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-save-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ fechaCierre: '25/10/2026 10:00:00 AM' })
+  ]);
+  const equipment = context.equipmentSheet_();
+  equipment.getRange(2, 1, 3, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-available', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315130', 'BODEGA'],
+    ['phone-damaged', '2026-10-01', 'MOTO G24', '', 'PANTALLA ROTA', 'Dañado', 'op', new Date(), 'op', '354696572315131', 'BODEGA'],
+    ['phone-second', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315132', 'BODEGA']
+  ]);
+
+  const result = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 100',
+    sol: '15000',
+    idEquipo: 'phone-available'
+  });
+
+  assert.equal(result.status, 'success');
+  assert.equal(result.data.imei, '354696572315130');
+  const dispatches = spreadsheet.getSheetByName(context.CONFIG.equipmentDispatchesSheet);
+  assert.equal(dispatches.getLastRow(), 2);
+  assert.equal(dispatches.getRange(2, 3).getValue(), '2026-10');
+  assert.equal(dispatches.getRange(2, 5).getValue(), 'OTT - 100');
+  assert.equal(dispatches.getRange(2, 16).getValue(), '354696572315130');
+  assert.equal(equipment.rows.some(row => row[0] === 'phone-available'), false);
+  assert.equal(equipment.rows.some(row => row[0] === 'phone-damaged'), true);
+  assert.equal(equipment.rows.some(row => row[0] === 'phone-second'), true);
+
+  const archive = spreadsheet.getSheetByName(context.CONFIG.equipmentArchiveSheet);
+  assert.equal(archive.getRange(2, 6).getValue(), 'Despachado a puesto');
+  assert.equal(archive.getRange(2, 13).getValue(), 'Enviados a puesto');
+  const history = spreadsheet.getSheetByName(context.CONFIG.equipmentHistorySheet);
+  assert.equal(history.getRange(2, 7).getValue(), 'Despachado a puesto');
+  assert.match(history.getRange(2, 9).getValue(), /OTT - 100/);
+  const duplicate = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 100',
+    sol: '15000',
+    idEquipo: 'phone-second'
+  });
+  assert.equal(duplicate.status, 'error');
+  assert.match(duplicate.message, /ya fue gestionada en la aplicación/i);
+  assert.equal(dispatches.getLastRow(), 2);
+});
+
+test('SAMM dispatch registration rejects cancelled or non-approved requests and unavailable phones', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-reject-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 100', sol: '15000', estadoSol: 'Anulado' }),
+    samOtsRow({ ott: 'OTT - 101', sol: '15001', estadoSol: 'Finalizado' }),
+    samOtsRow({ ott: 'OTT - 102', sol: '15002', estadoOt: 'Recibido a Satisfaccion' }),
+    samOtsRow({ ott: 'OTT - 103', sol: '15003' })
+  ]);
+  context.equipmentSheet_().getRange(2, 1, 2, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-available', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315130', 'BODEGA'],
+    ['phone-damaged', '2026-10-01', 'MOTO G24', '', 'PANTALLA ROTA', 'Dañado', 'op', new Date(), 'op', '354696572315131', 'BODEGA']
+  ]);
+
+  const cancelled = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 100',
+    sol: '15000',
+    idEquipo: 'phone-available'
+  });
+  const nonApproved = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 101',
+    sol: '15001',
+    idEquipo: 'phone-available'
+  });
+  const unavailable = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 103',
+    sol: '15003',
+    idEquipo: 'phone-damaged'
+  });
+  const alreadyManaged = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 102',
+    sol: '15002',
+    idEquipo: 'phone-available'
+  });
+
+  assert.equal(cancelled.status, 'error');
+  assert.equal(nonApproved.status, 'error');
+  assert.equal(unavailable.status, 'error');
+  assert.equal(alreadyManaged.status, 'error');
+  assert.equal(spreadsheet.getSheetByName(context.CONFIG.equipmentSheet).getLastRow(), 3);
+  assert.equal(spreadsheet.getSheetByName(context.CONFIG.equipmentDispatchesSheet).getLastRow(), 1);
 });
 
 test('changing a good phone to damaged requires and saves its damage or repair details', () => {

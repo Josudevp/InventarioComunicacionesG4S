@@ -9,6 +9,9 @@ import {
   Cell,
   Legend,
   LabelList,
+  Pie,
+  PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -149,6 +152,235 @@ function ExpenseDetailsChart({ rows }) {
           </Bar>
         </BarChart>
       </ResponsiveContainer>
+    </div>
+  );
+}
+
+const dispatchChartColors = ['#0e7490', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#059669', '#64748b'];
+const dispatchNumber = value => Number(value || 0).toLocaleString('es-CO', { maximumFractionDigits: 1 });
+
+function dispatchMonthLabel(month) {
+  if (month === 'Sin fecha') return month;
+  const date = new Date(`${month}-01T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? month
+    : new Intl.DateTimeFormat('es-CO', { month: 'short', year: '2-digit' }).format(date).replace('.', '');
+}
+
+function DispatchAnalyticsTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0]?.payload || {};
+  return (
+    <div className="chart-tooltip">
+      {label && <p className="chart-tooltip-label">{label}</p>}
+      {payload.filter(item => item.value != null).map((item, index) => {
+        const isPercentage = item.dataKey === 'porcentaje';
+        const isDays = item.dataKey === 'promedioDias';
+        return (
+          <p className="chart-tooltip-item" key={`${item.name}-${index}`}>
+            <span className="chart-tooltip-swatch" style={{ backgroundColor: item.color }} />
+            <span>
+              {item.name}: {dispatchNumber(item.value)}{isPercentage ? '%' : isDays ? ' días' : ''}
+            </span>
+            {isPercentage && <small>{dispatchNumber(row.solicitudes)} SOL</small>}
+            {isDays && <small>{dispatchNumber(row.casos)} solicitudes</small>}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+function DispatchUserTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0]?.payload || {};
+  return (
+    <div className="chart-tooltip">
+      <p className="chart-tooltip-label">{row.usuario}</p>
+      <p className="chart-tooltip-item">{dispatchNumber(row.sols)} SOL gestionadas</p>
+    </div>
+  );
+}
+
+function dispatchResolverDetailsHtml(resolver) {
+  const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+  const hasDetails = Array.isArray(resolver.solicitudes) && resolver.solicitudes.length > 0;
+  const solicitudes = [...(resolver.solicitudes || [])].sort((first, second) =>
+    String(first).localeCompare(String(second), 'es', { numeric: true, sensitivity: 'base' })
+  );
+  const items = solicitudes.map(sol => `<li>${escapeHtml(sol)}</li>`).join('');
+  const document = `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOL gestionadas por ${escapeHtml(resolver.usuario)}</title>
+  <style>
+    body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#172033}
+    h1{font-size:1.5rem;margin-bottom:.25rem}p{color:#536174;margin-top:0}
+    ol{padding-left:2.5rem}li{padding:.35rem .5rem;border-bottom:1px solid #e5eaf0}
+    @media(prefers-color-scheme:dark){body{background:#111827;color:#f3f4f6}p{color:#cbd5e1}li{border-color:#374151}}
+  </style>
+</head>
+<body>
+  <h1>SOL gestionadas por ${escapeHtml(resolver.usuario)}</h1>
+  ${hasDetails
+    ? `<p>${solicitudes.length.toLocaleString('es-CO')} SOL únicas atribuidas a esta persona.</p><ol>${items}</ol>`
+    : '<p>No se recibió el desglose de SOL. Publica la versión actualizada de Apps Script y vuelve a actualizar Despachos.</p>'}
+</body>
+</html>`;
+  return document;
+}
+
+function createDispatchResolverDetailsUrl(resolver) {
+  const document = new Blob([dispatchResolverDetailsHtml(resolver)], { type: 'text/html;charset=utf-8' });
+  return URL.createObjectURL(document);
+}
+
+function openDispatchResolverDetails(resolver) {
+  const url = createDispatchResolverDetailsUrl(resolver);
+  window.open(url, '_blank', 'noopener,noreferrer');
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function DispatchAnalyticsCharts({ analytics }) {
+  const percentages = (analytics?.porcentajesMensuales || []).map(row => ({
+    ...row,
+    label: dispatchMonthLabel(row.mes),
+    porcentaje: Number(row.porcentaje) || 0
+  }));
+  const regional = analytics?.solPorRegional || [];
+  const monthlyAverage = (analytics?.promedioMensual || []).map(row => ({
+    ...row,
+    label: dispatchMonthLabel(row.mes),
+    promedioDias: Number(row.promedioDias) || 0
+  }));
+  const resolvers = analytics?.solPorUsuario || [];
+  const historicalAverage = analytics?.promedioHistoricoDias == null
+    ? null
+    : Number(analytics.promedioHistoricoDias);
+
+  return (
+    <div className="samm-dispatch-chart-grid">
+      <section className="samm-dispatch-chart-panel" aria-labelledby="samm-monthly-percent-title">
+        <h3 id="samm-monthly-percent-title">Participación mensual de SOL gestionadas</h3>
+        <p>Porcentaje del total de SOL despachadas que corresponde a cada mes.</p>
+        {!percentages.length ? <EmptyChart>No hay SOL gestionadas para mostrar.</EmptyChart> : (
+          <div className="samm-dispatch-chart" role="img" aria-label="Porcentaje mensual de SOL gestionadas">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={percentages} margin={{ top: 8, right: 12, bottom: 4, left: 8 }}>
+                <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} vertical={false} />
+                <XAxis dataKey="label" interval={percentages.length <= 8 ? 0 : 'preserveEnd'}
+                  tick={{ fontSize: 12, fill: 'var(--chart-axis-color)' }} tickLine={false}
+                  axisLine={{ stroke: 'var(--chart-grid-color)' }} />
+                <YAxis tickFormatter={value => `${dispatchNumber(value)}%`} width={48}
+                  tick={{ fontSize: 11, fill: 'var(--chart-axis-color)' }} tickLine={false}
+                  axisLine={false} />
+                <Tooltip content={<DispatchAnalyticsTooltip />} contentStyle={chartTooltipStyle} />
+                <Bar dataKey="porcentaje" name="Participación" fill="#0e7490" maxBarSize={32}
+                  radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      <section className="samm-dispatch-chart-panel" aria-labelledby="samm-regional-sol-title">
+        <h3 id="samm-regional-sol-title">SOL por regional</h3>
+        <p>Solicitudes únicas aprobadas y despachadas, según el estado de SAMM.</p>
+        {!regional.length ? <EmptyChart>No hay SOL aprobadas o despachadas para mostrar.</EmptyChart> : (
+          <div className="samm-dispatch-chart" style={{ height: Math.max(250, regional.length * 38 + 24) }}
+            role="img" aria-label="SOL aprobadas y despachadas por regional">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={regional} layout="vertical" margin={{ top: 4, right: 16, bottom: 4, left: 8 }}>
+                <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} horizontal={false} />
+                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--chart-axis-color)' }}
+                  tickLine={false} axisLine={{ stroke: 'var(--chart-grid-color)' }} />
+                <YAxis type="category" dataKey="regional" width={112}
+                  tick={{ fontSize: 11, fill: 'var(--chart-axis-color)' }} tickLine={false} axisLine={false}
+                  tickFormatter={value => String(value).length > 18 ? `${String(value).slice(0, 17)}…` : value} />
+                <Tooltip content={<DispatchAnalyticsTooltip />} contentStyle={chartTooltipStyle} />
+                <Legend />
+                <Bar dataKey="solAbiertas" name="Aprobadas" stackId="sol" fill="#2563eb" maxBarSize={22} />
+                <Bar dataKey="solDespachadas" name="Despachadas" stackId="sol" fill="#0e7490"
+                  maxBarSize={22} radius={[0, 4, 4, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      <section className="samm-dispatch-chart-panel" aria-labelledby="samm-management-average-title">
+        <h3 id="samm-management-average-title">Promedio de gestión (días)</h3>
+        <p>Antigüedad de solicitudes abiertas por mes de registro; la línea muestra el promedio general.</p>
+        {!monthlyAverage.length ? <EmptyChart>No hay tiempos de gestión para mostrar.</EmptyChart> : (
+          <div className="samm-dispatch-chart" role="img" aria-label="Promedio mensual e histórico de días de gestión">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthlyAverage} margin={{ top: 20, right: 16, bottom: 4, left: 8 }}>
+                <CartesianGrid stroke="var(--chart-grid-color)" strokeOpacity={0.1} vertical={false} />
+                <XAxis dataKey="label" interval={monthlyAverage.length <= 8 ? 0 : 'preserveEnd'}
+                  tick={{ fontSize: 12, fill: 'var(--chart-axis-color)' }} tickLine={false}
+                  axisLine={{ stroke: 'var(--chart-grid-color)' }} />
+                <YAxis tickFormatter={dispatchNumber} width={44} tick={{ fontSize: 11, fill: 'var(--chart-axis-color)' }}
+                  tickLine={false} axisLine={false} />
+                <Tooltip content={<DispatchAnalyticsTooltip />} contentStyle={chartTooltipStyle} />
+                {Number.isFinite(historicalAverage) && (
+                  <ReferenceLine y={historicalAverage} stroke="#db2777" strokeDasharray="5 4"
+                    label={{ value: `Abiertas ${dispatchNumber(historicalAverage)} d`, position: 'insideTopRight', fill: '#db2777', fontSize: 11 }} />
+                )}
+                <Bar dataKey="promedioDias" name="Promedio mensual" fill="#7c3aed" maxBarSize={32}
+                  radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      <section className="samm-dispatch-chart-panel" aria-labelledby="samm-dispatch-user-title">
+        <h3 id="samm-dispatch-user-title">SOL gestionadas por usuario</h3>
+        <p>Haz clic en una porción o abre el desglose para consultar las SOL atribuidas a cada persona.</p>
+        {!resolvers.length ? <EmptyChart>Aún no hay SOL atribuibles a usuarios de la app.</EmptyChart> : (
+          <div>
+            <div className="samm-dispatch-chart" role="img" aria-label="SOL gestionadas por usuario. Haz clic en una porción para abrir el desglose en una pestaña nueva.">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={resolvers} dataKey="sols" nameKey="usuario" cx="50%" cy="48%"
+                    outerRadius="72%" paddingAngle={2}
+                    onClick={(entry, index) => {
+                      const resolver = entry?.payload || resolvers[index];
+                      if (resolver) openDispatchResolverDetails(resolver);
+                    }}>
+                    {resolvers.map((row, index) => (
+                      <Cell key={`${row.usuario}-${index}`} fill={dispatchChartColors[index % dispatchChartColors.length]}
+                        cursor="pointer" />
+                    ))}
+                  </Pie>
+                  <Tooltip content={<DispatchUserTooltip />} contentStyle={chartTooltipStyle} />
+                  <Legend />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="samm-dispatch-resolver-links" aria-label="Desgloses de SOL por usuario">
+              {resolvers.map(row => (
+                <a key={row.usuario} href="#" target="_blank" rel="noopener noreferrer"
+                  onClick={event => {
+                    const url = createDispatchResolverDetailsUrl(row);
+                    event.currentTarget.href = url;
+                    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                  }}>
+                  Ver SOL de {row.usuario} ({dispatchNumber(row.sols)})
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -503,4 +735,8 @@ export function renderMonthlyExpenseChart(element, props) {
 
 export function renderExpenseDetailsChart(element, props) {
   renderChart(element, ExpenseDetailsChart, props);
+}
+
+export function renderSamDispatchAnalytics(element, props) {
+  renderChart(element, DispatchAnalyticsCharts, props);
 }
