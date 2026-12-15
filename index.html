@@ -684,7 +684,6 @@
                             <div class="samm-table-sort-controls">
                                 <label class="sr-only" for="samm-approved-sort">Ordenar solicitudes</label>
                                 <select id="samm-approved-sort" data-samm-table-sort-field="approved">
-                                    <option value="ott|text">OTT</option>
                                     <option value="sol|number">SOL</option>
                                     <option value="cliente|text">Cliente</option>
                                     <option value="fechaRegistro|date">Fecha registro</option>
@@ -773,16 +772,16 @@
                             <div class="samm-table-filter-control">
                                 <label class="sr-only" for="samm-history-filter">Buscar en el historial</label>
                                 <input type="search" id="samm-history-filter" class="samm-table-filter" data-samm-table-filter="history"
-                                    placeholder="Buscar OTT, SOL, regional, cliente, IMEI o modelo..." autocomplete="off">
+                                    placeholder="Buscar SOL, regional, cliente, IMEI o modelo..." autocomplete="off">
                             </div>
                         </div>
                         <div class="catalog-table-wrap">
                             <table class="catalog-table samm-dispatch-table samm-dispatch-history-table">
                                 <thead><tr>
-                                    <th>OTT</th><th>SOL</th><th>Regional</th><th>Cliente</th><th>Estado SOL</th>
+                                    <th>SOL</th><th>Regional</th><th>Cliente</th><th>Estado SOL</th>
                                     <th>Fecha registro</th><th>IMEI</th><th>Modelo</th><th>Fecha despacho</th><th>Registrado por</th>
                                 </tr></thead>
-                                <tbody id="samm-dispatch-history-body"><tr><td colspan="10">Aún no hay registros de despachos.</td></tr></tbody>
+                                <tbody id="samm-dispatch-history-body"><tr><td colspan="9">Aún no hay registros de despachos.</td></tr></tbody>
                             </table>
                         </div>
                         <div class="samm-dispatch-pagination" aria-label="Paginación del historial de despachos">
@@ -804,7 +803,7 @@
                                 <strong id="samm-analytics-dispatched">—</strong>
                             </article>
                             <article class="kpi-card kpi-requests">
-                                <span>OT/SOL registradas</span>
+                                <span>SOL registradas</span>
                                 <strong id="samm-analytics-registered">—</strong>
                             </article>
                             <article class="kpi-card kpi-alerts">
@@ -814,11 +813,11 @@
                             <article class="kpi-card kpi-movements">
                                 <span>Antigüedad promedio</span>
                                 <strong id="samm-analytics-average">—</strong>
-                                <small id="samm-analytics-average-count">OT/SOL abiertas</small>
+                                <small id="samm-analytics-average-count">SOL abiertas</small>
                             </article>
                         </div>
                         <div id="samm-dispatch-analytics-charts"></div>
-                        <p class="samm-analytics-note">Los porcentajes mensuales cuentan SOL únicas despachadas; sin fecha de cierre válida se usa la fecha del despacho en la app y, si tampoco existe, se muestra como «Sin fecha». El promedio se calcula entre Fecha de registro y Fecha de cierre para las solicitudes no anuladas con ambas fechas válidas; se excluyen fechas invertidas. Cada SOL se atribuye una sola vez, al primer usuario registrado; los históricos sin usuario asociado no se atribuyen a nadie.</p>
+                        <p class="samm-analytics-note">Los indicadores y gráficos cuentan SOL únicas, no OTs; sin fecha de cierre válida se usa la fecha del despacho en la app y, si tampoco existe, se muestra como «Sin fecha». El promedio se calcula por SOL entre Fecha de registro y Fecha de cierre para las solicitudes no anuladas con ambas fechas válidas; se excluyen fechas invertidas. Cada SOL se atribuye una sola vez, al primer usuario registrado; los históricos sin usuario asociado no se atribuyen a nadie.</p>
                     </section>
                 </section>
             </section>

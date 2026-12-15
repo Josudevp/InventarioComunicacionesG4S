@@ -36,7 +36,11 @@ class Range {
   }
 
   clearContent() {
-    this.sheet.clearContents();
+    for (let rowOffset = 0; rowOffset < this.rowCount; rowOffset++) {
+      for (let columnOffset = 0; columnOffset < this.columnCount; columnOffset++) {
+        this.sheet.setCell(this.row + rowOffset, this.column + columnOffset, '');
+      }
+    }
     return this;
   }
 
@@ -74,6 +78,7 @@ class Sheet {
   getMaxRows() { return this.maxRows; }
   getMaxColumns() { return this.maxColumns; }
   getName() { return this.name; }
+  setFrozenRows(count) { this.frozenRows = count; return this; }
 
   insertRowsAfter(_row, count) { this.maxRows += count; return this; }
   insertColumnsAfter(_column, count) { this.maxColumns += count; return this; }
@@ -1628,6 +1633,7 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
     samOtsRow(),
     samOtsRow({ ott: 'OTT - 101', sol: '15001', estadoSol: 'Anulado' }),
     samOtsRow({ ott: 'OTT - 102', sol: '15002', estadoOt: 'Recibido a Satisfaccion', estadoSol: 'Despachado' }),
+    samOtsRow({ ott: 'OTT - 108', sol: '15002', estadoOt: 'Recibido a Satisfaccion', estadoSol: 'Despachado' }),
     samOtsRow({ ott: 'OTT - 103', sol: '15003', estadoSol: 'Finalizado' }),
     samOtsRow({ ott: 'OTT - 104', sol: '15004', estadoOt: 'Cancelada' }),
     samOtsRow({ ott: 'OTT - 105', sol: '15005', estadoOt: 'Recibido a Satisfaccion' }),
@@ -1651,7 +1657,7 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
 
   assert.equal(result.status, 'success');
   assert.deepEqual(result.data.aprobadas.map(item => item.ott), ['OTT - 100']);
-  assert.deepEqual(result.data.despachadas.map(item => item.ott), ['OTT - 102']);
+  assert.deepEqual(result.data.despachadas.map(item => item.ott), ['OTT - 102', 'OTT - 108']);
   assert.equal(result.data.despachadas[0].fechaRegistro, '2026-10-20 09:00');
   assert.equal(result.data.despachadas[0].regional, 'Regional');
   assert.deepEqual(result.data.despachos.map(item => item.ott), ['OTT - 107']);
@@ -1660,6 +1666,16 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
   assert.equal(result.data.analytics.solAbiertas, 2);
   assert.equal(result.data.analytics.promedioHistoricoDias, 5);
   assert.equal(result.data.despachadas[0].estadoSol, 'Despachado');
+  assert.equal(result.data.historialDespachos.length, 2);
+  assert.deepEqual(result.data.historialDespachos.map(item => item.sol), ['15002', '15007']);
+  const dispatchHistoryExport = spreadsheet.getSheetByName(context.CONFIG.dispatchHistoryExportSheet);
+  assert.deepEqual(Array.from(dispatchHistoryExport.getRange(1, 1, 1, context.CONFIG.dispatchHistoryExportHeaders.length).getValues()[0]),
+    Array.from(context.CONFIG.dispatchHistoryExportHeaders));
+  assert.equal(dispatchHistoryExport.getRange(2, 1).getValue(), '15002');
+  assert.equal(context.CONFIG.dispatchHistoryExportHeaders.includes('OTT'), false);
+  assert.equal(dispatchHistoryExport.getRange(3, 1).getValue(), '15007');
+  assert.equal(dispatchHistoryExport.getLastRow(), 3);
+  assert.equal(dispatchHistoryExport.frozenRows, 1);
 });
 
 test('SAMM dispatch analytics summarizes monthly percentages, regional SOLs, management time, and app users', () => {
@@ -1686,6 +1702,11 @@ test('SAMM dispatch analytics summarizes monthly percentages, regional SOLs, man
     {
       ott: 'OTT-4', sol: '400', regional: 'Oriente', estadoOt: 'Aprobada', estadoSol: 'Aprobado',
       fechaRegistro: '2026-11-09 12:00', fechaRegistroRaw: '2026-11-09 12:00',
+      fechaCierre: '', fechaCierreRaw: '', diasGestion: ''
+    },
+    {
+      ott: 'OTT-4-extra', sol: '400', regional: 'Oriente', estadoOt: 'Aprobada', estadoSol: 'Aprobado',
+      fechaRegistro: '2026-11-10 12:00', fechaRegistroRaw: '2026-11-10 12:00',
       fechaCierre: '', fechaCierreRaw: '', diasGestion: ''
     },
     {
@@ -1733,7 +1754,7 @@ test('SAMM dispatch analytics summarizes monthly percentages, regional SOLs, man
     context.summarizeSamOtsDispatchAnalytics_(records, appDispatches, new Date('2026-11-12T12:01:00.000Z'))
   ));
 
-  assert.equal(analytics.otsRegistradas, 9);
+  assert.equal(analytics.solRegistradas, 8);
   assert.equal(analytics.solGestionadas, 4);
   assert.equal(analytics.solAbiertas, 2);
   assert.equal(analytics.promedioHistoricoDias, 22.5);
@@ -1845,6 +1866,8 @@ test('SAMM dispatch registration archives only an available phone and preserves 
   assert.equal(dispatches.getRange(2, 3).getValue(), '2026-10');
   assert.equal(dispatches.getRange(2, 5).getValue(), 'OTT - 100');
   assert.equal(dispatches.getRange(2, 16).getValue(), '354696572315130');
+  const dispatchHistoryExport = spreadsheet.getSheetByName(context.CONFIG.dispatchHistoryExportSheet);
+  assert.equal(dispatchHistoryExport.getRange(2, 1).getValue(), '15000');
   assert.equal(equipment.rows.some(row => row[0] === 'phone-available'), false);
   assert.equal(equipment.rows.some(row => row[0] === 'phone-damaged'), true);
   assert.equal(equipment.rows.some(row => row[0] === 'phone-second'), true);

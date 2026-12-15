@@ -3459,7 +3459,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
         const samDispatchTableState = {
             approved: { query: '', sortKey: 'ott', sortMode: 'text', sortDirection: 1 },
             assignment: { sortKey: 'sol', sortMode: 'number', sortDirection: 1 },
-            history: { query: '', sortKey: 'regional', sortMode: 'text', sortDirection: 1 }
+            history: { query: '', sortKey: 'sol', sortMode: 'number', sortDirection: 1 }
         };
         const samOtsCollator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
         const samOtsKey = record => `${record.ott}\u0000${record.sol}`;
@@ -3578,37 +3578,13 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             feedback.classList.toggle('is-error', isError);
         };
         const renderSamDispatchHistory = () => {
-            const registeredDispatches = samDispatchData.despachos || [];
-            const sourcesByKey = new Map(
-                [...(samDispatchData.aprobadas || []), ...(samDispatchData.despachadas || [])]
-                    .map(record => [samOtsKey(record), record])
-            );
-            const history = registeredDispatches.map(dispatch => ({
-                ...dispatch,
-                ...(sourcesByKey.get(samOtsKey(dispatch)) || {}),
-                fechaDespacho: dispatch.fechaDespacho,
-                imei: dispatch.imei,
-                modelo: dispatch.modelo,
-                registradoPor: dispatch.registradoPor
-            }));
-            const registeredKeys = new Set(history.map(samOtsKey));
-            for (const dispatched of samDispatchData.despachadas || []) {
-                if (!registeredKeys.has(samOtsKey(dispatched))) {
-                    history.push({
-                        ...dispatched,
-                        imei: '',
-                        modelo: '',
-                        fechaDespacho: dispatched.fechaCierre,
-                        registradoPor: ''
-                    });
-                }
-            }
+            const history = samDispatchData.historialDespachos || [];
             samDispatchHistoryRows = history;
             const visibleHistory = filterAndSortSamDispatchRows(
                 history,
                 'history',
                 record => [
-                    record.ott, record.sol, record.regional, record.cliente, record.estadoSol, record.imei,
+                    record.sol, record.regional, record.cliente, record.estadoSol, record.imei,
                     record.modelo, formatSamDispatchDate(record.fechaRegistro),
                     formatSamDispatchDate(record.fechaDespacho), record.registradoPor
                 ],
@@ -3628,7 +3604,6 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             const pageHistory = visibleHistory.slice(pageStart, pageStart + samDispatchHistoryPageSize);
             document.getElementById('samm-dispatch-history-body').innerHTML = visibleHistory.length
                 ? pageHistory.map(record => `<tr>
-                    <td>${window.escapeHtml(record.ott)}</td>
                     <td>${window.escapeHtml(record.sol)}</td>
                     <td>${window.escapeHtml(record.regional || '')}</td>
                     <td>${window.escapeHtml(record.cliente || '')}</td>
@@ -3639,14 +3614,14 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                     <td>${window.escapeHtml(formatSamDispatchDate(record.fechaDespacho))}</td>
                     <td>${window.escapeHtml(record.registradoPor || '')}</td>
                 </tr>`).join('')
-                : `<tr><td colspan="10">${history.length
+                : `<tr><td colspan="9">${history.length
                     ? 'No hay coincidencias en el historial.'
-                    : 'No hay OTs despachadas ni equipos registrados.'}</td></tr>`;
+                    : 'No hay SOL despachadas ni equipos registrados.'}</td></tr>`;
             document.getElementById('samm-dispatch-history-page-info').textContent =
                 `Mostrando ${visibleHistory.length ? pageStart + 1 : 0}–${Math.min(
                     pageStart + samDispatchHistoryPageSize,
                     visibleHistory.length
-                )} de ${visibleHistory.length} · Página ${samDispatchHistoryPage + 1} de ${samDispatchHistoryPageCount}`;
+                )} de ${visibleHistory.length} SOL únicas · Página ${samDispatchHistoryPage + 1} de ${samDispatchHistoryPageCount}`;
             document.getElementById('samm-dispatch-history-previous').disabled =
                 samDispatchHistoryPage === 0 || samDispatchSubmitting;
             document.getElementById('samm-dispatch-history-next').disabled =
@@ -3801,7 +3776,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 ? '—'
                 : Number(value).toLocaleString('es-CO', { maximumFractionDigits: 1 });
             document.getElementById('samm-analytics-registered').textContent =
-                formatNumber(analytics.otsRegistradas);
+                formatNumber(analytics.solRegistradas);
             document.getElementById('samm-analytics-dispatched').textContent =
                 formatNumber(analytics.solGestionadas);
             document.getElementById('samm-analytics-open').textContent =
@@ -3809,7 +3784,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             document.getElementById('samm-analytics-average').textContent =
                 formatNumber(analytics.promedioHistoricoDias);
             document.getElementById('samm-analytics-average-count').textContent =
-                `${formatNumber(analytics.casosPromedioHistorico)} OT/SOL abiertas con fecha válida`;
+                `${formatNumber(analytics.casosPromedioHistorico)} SOL abiertas con fecha válida`;
             renderDashboardChart('renderSamDispatchAnalytics',
                 document.getElementById('samm-dispatch-analytics-charts'), { analytics });
         };
@@ -3843,7 +3818,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             } catch (error) {
                 console.error('Error al cargar despachos SAMM:', error);
                 const message = error.message === 'Accion no permitida'
-                    ? 'La versión publicada de Apps Script aún no reconoce Despachos. Publica una nueva versión con apps-script/Code.gs; al consultarla se crearán Pegar_GestionOts y Despachos equipos dentro de Inventario Comunicaciones.'
+                    ? 'La versión publicada de Apps Script aún no reconoce Despachos. Publica una nueva versión con apps-script/Code.gs; al consultarla se crearán Pegar_GestionOts, Despachos equipos y la tabla de historial resumida por SOL dentro de Inventario Comunicaciones.'
                     : error.message;
                 setSamDispatchFeedback(`No se pudieron cargar los despachos: ${message}`, true);
                 window.mostrarAlerta(message, 'error');
@@ -3865,11 +3840,10 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 if (!firstRegional) return 1;
                 if (!secondRegional) return -1;
                 return samOtsCollator.compare(firstRegional, secondRegional) ||
-                    samOtsCollator.compare(first.ott || '', second.ott || '') ||
                     samOtsCollator.compare(first.sol || '', second.sol || '');
             });
             const headers = [
-                'OTT', 'SOL', 'Regional', 'Cliente', 'Estado SOL', 'Fecha registro',
+                'SOL', 'Regional', 'Cliente', 'Estado SOL', 'Fecha registro',
                 'IMEI', 'Modelo', 'Fecha despacho', 'Registrado por'
             ];
             button.disabled = true;
@@ -3879,7 +3853,6 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 const worksheet = XLSX.utils.aoa_to_sheet([
                     headers,
                     ...records.map(record => [
-                        record.ott || '',
                         record.sol || '',
                         record.regional || '',
                         record.cliente || '',
@@ -3891,13 +3864,13 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                         record.registradoPor || ''
                     ])
                 ]);
-                worksheet['!cols'] = [18, 14, 24, 34, 20, 22, 20, 24, 22, 24]
+                worksheet['!cols'] = [14, 24, 34, 20, 22, 28, 22, 24, 24]
                     .map(width => ({ wch: width }));
                 if (worksheet['!ref']) worksheet['!autofilter'] = { ref: worksheet['!ref'] };
                 const workbook = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(workbook, worksheet, 'Historial despachos');
                 XLSX.writeFile(workbook, `Historial_Despachos_${reportFileDate()}.xlsx`, { compression: true });
-                setSamDispatchFeedback(`Excel exportado con ${records.length.toLocaleString('es-CO')} registros del historial completo.`);
+                setSamDispatchFeedback(`Excel exportado con ${records.length.toLocaleString('es-CO')} SOL únicas del historial completo.`);
             } catch (error) {
                 console.error('Error al exportar historial de despachos:', error);
                 setSamDispatchFeedback(`No se pudo exportar el historial: ${error.message}`, true);

@@ -33,6 +33,8 @@ var CONFIG = {
   samOtsSheet: "Pegar_GestionOts",
   equipmentDispatchesSheet: "Despachos equipos",
   equipmentDispatchHeaders: ["ID_Despacho", "Fecha_Despacho", "Mes_Despacho", "Fecha_Registro_App", "OTT", "SOL", "Cliente", "Region", "Ciudad", "Tipo_Servicio", "Fecha_Registro_OT", "Fecha_Cierre_OT", "Estado_OT", "Estado_SOL", "Dias_Gestion", "IMEI", "ID_Equipo", "Modelo", "Registrado_Por"],
+  dispatchHistoryExportSheet: "Tabla de historial de despachos",
+  dispatchHistoryExportHeaders: ["SOL", "Regional", "Cliente", "Estado_SOL", "Fecha_Registro", "IMEI", "Modelo", "Fecha_Despacho", "Registrado_Por"],
   radiosSheet: "Inventario radios",
   radioArchiveSheet: "Radios archivados",
   radioAccessoriesSheet: "Inventario accesorios radios",
@@ -3383,10 +3385,13 @@ function getSamEquipmentDispatchData_(session) {
     }
     if (status === "despachado") dispatched.push(publicSamOtsRecord_(record));
   });
+  dispatched = uniqueSamOtsRecords_(dispatched);
 
   var dispatches = dispatchRows.slice(1).filter(function(row) {
     return clean_(row[0], 100);
   }).map(publicEquipmentDispatchRecord_);
+  var dispatchHistory = summarizeCellularDispatchHistory_(source.records, dispatches);
+  syncCellularDispatchExportSheet_(dispatchHistory);
   var analytics = summarizeSamOtsDispatchAnalytics_(source.records, dispatches);
 
   var equipmentSheet = equipmentSheet_();
@@ -3414,6 +3419,7 @@ function getSamEquipmentDispatchData_(session) {
       aprobadas: uniqueSamOtsRecords_(approved),
       despachadas: uniqueSamOtsRecords_(dispatched),
       despachos: dispatches,
+      historialDespachos: dispatchHistory,
       analytics: analytics,
       equiposDisponibles: availableEquipment
     }
@@ -3476,17 +3482,18 @@ function summarizeSamOtsDispatchAnalytics_(records, appDispatches, asOfDate) {
     appDispatchByKey[dispatch.ott.toLowerCase() + "\u0000" + dispatch.sol.toLowerCase()] = dispatch;
   });
 
-  var registeredPairs = Object.create(null);
+  var registeredSols = Object.create(null);
   var openSols = Object.create(null);
   var dispatchedSols = Object.create(null);
   var regionalSols = Object.create(null);
   var dispatchedSolDates = Object.create(null);
-  var openManagementByPair = Object.create(null);
+  var openManagementBySol = Object.create(null);
 
   records.forEach(function(record) {
     if (isCancelledSamOtsRecord_(record)) return;
     var pairKey = record.ott.toLowerCase() + "\u0000" + record.sol.toLowerCase();
-    registeredPairs[pairKey] = true;
+    var solKey = record.sol.toLowerCase();
+    registeredSols[solKey] = true;
     var solStatus = normalizeSamOtsStatus_(record.estadoSol);
     var otStatus = normalizeSamOtsStatus_(record.estadoOt);
     var isOpen = solStatus === "aprobado" && otStatus === "aprobada";
@@ -3495,14 +3502,18 @@ function summarizeSamOtsDispatchAnalytics_(records, appDispatches, asOfDate) {
       ? samOtsManagementPeriod_(record, managementReferenceDate)
       : null;
     if (managementPeriod) {
-      openManagementByPair[pairKey] = {
-        month: Utilities.formatDate(managementPeriod.registrationDate, Session.getScriptTimeZone(), "yyyy-MM"),
-        days: managementPeriod.days
-      };
+      var currentManagement = openManagementBySol[solKey];
+      if (!currentManagement || managementPeriod.registrationDate < currentManagement.registrationDate) {
+        openManagementBySol[solKey] = {
+          registrationDate: managementPeriod.registrationDate,
+          month: Utilities.formatDate(
+            managementPeriod.registrationDate, Session.getScriptTimeZone(), "yyyy-MM"),
+          days: managementPeriod.days
+        };
+      }
     }
     if (!isOpen && !isDispatched) return;
 
-    var solKey = record.sol.toLowerCase();
     var regional = clean_(record.regional, 100) || "Sin regional";
     var regionalKey = regional.toLowerCase() + "\u0000" + solKey;
     var regionalEntry = regionalSols[regionalKey] || {
@@ -3536,6 +3547,7 @@ function summarizeSamOtsDispatchAnalytics_(records, appDispatches, asOfDate) {
     }
   });
 
+  Object.keys(dispatchedSols).forEach(function(sol) { delete openManagementBySol[sol]; });
   var monthlySolCounts = Object.create(null);
   Object.keys(dispatchedSolDates).forEach(function(sol) {
     var month = dispatchedSolDates[sol].month;
@@ -3557,8 +3569,8 @@ function summarizeSamOtsDispatchAnalytics_(records, appDispatches, asOfDate) {
 
   var monthlyManagement = Object.create(null);
   var openManagementDays = [];
-  Object.keys(openManagementByPair).forEach(function(pairKey) {
-    var entry = openManagementByPair[pairKey];
+  Object.keys(openManagementBySol).forEach(function(sol) {
+    var entry = openManagementBySol[sol];
     var month = monthlyManagement[entry.month] || { mes: entry.month, totalDias: 0, casos: 0 };
     month.totalDias += entry.days;
     month.casos++;
@@ -3630,7 +3642,7 @@ function summarizeSamOtsDispatchAnalytics_(records, appDispatches, asOfDate) {
   });
 
   return {
-    otsRegistradas: Object.keys(registeredPairs).length,
+    solRegistradas: Object.keys(registeredSols).length,
     solGestionadas: totalDispatchedSols,
     solAbiertas: Object.keys(openSols).filter(function(sol) { return !dispatchedSols[sol]; }).length,
     promedioHistoricoDias: openManagementDays.length
@@ -3784,6 +3796,11 @@ function registerSamEquipmentDispatch_(data, session) {
     equipmentHistorySheet_();
     equipmentArchiveSheet_();
     dispatchSheet.getRange(dispatchSheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+    var registeredDispatches = dispatchSheet.getDataRange().getValues().slice(1)
+      .filter(function(dispatchRow) { return clean_(dispatchRow[0], 100); })
+      .map(publicEquipmentDispatchRecord_);
+    syncCellularDispatchExportSheet_(
+      summarizeCellularDispatchHistory_(source.records, registeredDispatches));
 
     var previousStatus = canonicalEquipmentStatus_(equipmentMatch.values[5]);
     var updatedEquipmentRow = equipmentMatch.values.slice(0, CONFIG.equipmentHeaders.length);
@@ -3963,6 +3980,133 @@ function publicSamOtsRecord_(record) {
     estadoSol: record.estadoSol,
     diasGestion: record.diasGestion
   };
+}
+
+function inicializarHojasDespachosCelulares() {
+  var source = readSamOtsSource_();
+  var dispatchSheet = equipmentDispatchSheet_();
+  var dispatches = dispatchSheet.getDataRange().getValues().slice(1)
+    .filter(function(row) { return clean_(row[0], 100); })
+    .map(publicEquipmentDispatchRecord_);
+  syncCellularDispatchExportSheet_(
+    summarizeCellularDispatchHistory_(source.records, dispatches));
+  return "Hoja de historial de despachos de celulares inicializada y resumida por SOL";
+}
+
+function summarizeCellularDispatchHistory_(sourceRecords, dispatches) {
+  var entries = [];
+  sourceRecords.forEach(function(record) {
+    if (normalizeSamOtsStatus_(record.estadoSol) !== "despachado" ||
+        isCancelledSamOtsRecord_(record)) return;
+    entries.push({
+      sol: record.sol,
+      regional: record.regional,
+      cliente: record.cliente,
+      estadoSol: "Despachado",
+      fechaRegistro: record.fechaRegistro,
+      fechaDespacho: record.fechaCierre
+    });
+  });
+  dispatches.forEach(function(dispatch) {
+    entries.push({
+      sol: dispatch.sol,
+      regional: dispatch.regional,
+      cliente: dispatch.cliente,
+      estadoSol: "Despachado",
+      fechaRegistro: dispatch.fechaRegistro,
+      imei: dispatch.imei,
+      modelo: dispatch.modelo,
+      fechaDespacho: dispatch.fechaDespacho,
+      registradoPor: dispatch.registradoPor
+    });
+  });
+
+  var groups = Object.create(null);
+  entries.forEach(function(entry) {
+    var sol = clean_(entry.sol, 50);
+    if (!sol) return;
+    var key = sol.toLowerCase();
+    var group = groups[key] || (groups[key] = {
+      sol: sol,
+      regional: [],
+      cliente: [],
+      imei: [],
+      modelo: [],
+      registradoPor: [],
+      fechaRegistro: "",
+      fechaRegistroDate: null,
+      fechaDespacho: "",
+      fechaDespachoDate: null
+    });
+    ["regional", "cliente", "imei", "modelo", "registradoPor"].forEach(function(field) {
+      var value = clean_(entry[field], 500);
+      if (value && group[field].indexOf(value) < 0) group[field].push(value);
+    });
+    var registrationDate = parseSamAnalyticsDate_(entry.fechaRegistro, entry.fechaRegistro);
+    if (registrationDate &&
+        (!group.fechaRegistroDate || registrationDate < group.fechaRegistroDate)) {
+      group.fechaRegistro = entry.fechaRegistro;
+      group.fechaRegistroDate = registrationDate;
+    } else if (!group.fechaRegistro) {
+      group.fechaRegistro = entry.fechaRegistro || "";
+    }
+    var dispatchDate = parseSamAnalyticsDate_(entry.fechaDespacho, entry.fechaDespacho);
+    if (dispatchDate &&
+        (!group.fechaDespachoDate || dispatchDate > group.fechaDespachoDate)) {
+      group.fechaDespacho = entry.fechaDespacho;
+      group.fechaDespachoDate = dispatchDate;
+    } else if (!group.fechaDespacho) {
+      group.fechaDespacho = entry.fechaDespacho || "";
+    }
+  });
+
+  return Object.keys(groups).map(function(key) {
+    var group = groups[key];
+    return {
+      sol: group.sol,
+      regional: group.regional.join(" / "),
+      cliente: group.cliente.join(" / "),
+      estadoSol: "Despachado",
+      fechaRegistro: group.fechaRegistro,
+      imei: group.imei.join(", "),
+      modelo: group.modelo.join(" / "),
+      fechaDespacho: group.fechaDespacho,
+      registradoPor: group.registradoPor.join(" / ")
+    };
+  }).sort(function(first, second) {
+    return first.sol.localeCompare(second.sol, undefined, { numeric: true, sensitivity: "base" });
+  });
+}
+
+function syncCellularDispatchExportSheet_(history) {
+  var rows = history.map(function(record) {
+    return [
+      record.sol, record.regional, record.cliente, record.estadoSol, record.fechaRegistro,
+      record.imei, record.modelo, record.fechaDespacho, record.registradoPor
+    ];
+  });
+  writeCellularDispatchExportSheet_(
+    CONFIG.dispatchHistoryExportSheet, CONFIG.dispatchHistoryExportHeaders, rows);
+}
+
+function writeCellularDispatchExportSheet_(name, headers, rows) {
+  var spreadsheet = mainSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(name);
+  if (!sheet) sheet = spreadsheet.insertSheet(name);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  } else {
+    var currentHeaders = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    for (var i = 0; i < headers.length; i++) {
+      if (String(currentHeaders[i] || "").trim() !== headers[i]) {
+        throw new Error("La hoja " + name + " existe con encabezados incompatibles");
+      }
+    }
+  }
+  sheet.setFrozenRows(1);
+  var existingRows = sheet.getLastRow() - 1;
+  if (existingRows > 0) sheet.getRange(2, 1, existingRows, headers.length).clearContent();
+  if (rows.length) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
 }
 
 function equipmentDispatchSheet_() {
