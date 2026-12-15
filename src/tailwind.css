@@ -1174,7 +1174,8 @@
     @apply mb-3 text-xs text-slate-500;
   }
 
-  .samm-imei-search {
+  .samm-imei-search,
+  .samm-dispatch-line {
     @apply min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400;
   }
 
@@ -1310,7 +1311,7 @@
   }
 
   .samm-assignment-table {
-    @apply min-w-[640px];
+    @apply min-w-[1100px];
   }
 
   .samm-dispatch-history-table {
@@ -1357,7 +1358,8 @@
 
   :root[data-theme="dark"] #app-screen .samm-table-toolbar input,
   :root[data-theme="dark"] #app-screen .samm-table-toolbar select,
-  :root[data-theme="dark"] #app-screen .samm-imei-search {
+  :root[data-theme="dark"] #app-screen .samm-imei-search,
+  :root[data-theme="dark"] #app-screen .samm-dispatch-line {
     @apply border-slate-700 bg-slate-800 text-slate-100;
   }
 

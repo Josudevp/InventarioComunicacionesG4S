@@ -8,6 +8,13 @@ import { calculateAccessoryRecommendations } from "./services/accessory-recommen
 import { createAccessoryRequestEmail } from "./services/accessory-request-email.js";
 import { createMonthlyDispatchReport } from "./services/monthly-dispatch-report.js";
 import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workbook.js";
+import {
+    createSamDispatchWorkbookRows,
+    createSamDispatchEmail,
+    groupSamDispatchReports,
+    restoreSamDispatchSelections,
+    snapshotSamDispatchSelections
+} from "./services/sam-dispatch.js";
 
         let activeApiRequests = 0;
         let processLoadingTimer = null;
@@ -3449,6 +3456,9 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
 
         let samDispatchData = null;
         const selectedSamOts = new Map();
+        let samDispatchReportBatches = [];
+        let samDispatchSelectionRestored = false;
+        let samDispatchStorageWarningShown = false;
         const samOtsPageSize = 15;
         const samDispatchHistoryPageSize = 15;
         let samOtsPage = 0;
@@ -3577,6 +3587,108 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             feedback.textContent = message;
             feedback.classList.toggle('is-error', isError);
         };
+        const samDispatchSelectionStorageKey = () => {
+            const user = sessionStorage.getItem('g4sLoggedUser');
+            return user ? `g4sSamDispatchSelections:${user}` : null;
+        };
+        const persistSamDispatchSelection = () => {
+            try {
+                const storageKey = samDispatchSelectionStorageKey();
+                if (!storageKey) return;
+                const selections = snapshotSamDispatchSelections(selectedSamOts);
+                if (selections.length) {
+                    sessionStorage.setItem(storageKey, JSON.stringify(selections));
+                } else {
+                    sessionStorage.removeItem(storageKey);
+                }
+            } catch (error) {
+                console.error('Error al guardar la selección de despachos:', error);
+                setSamDispatchFeedback(
+                    `No se pudo guardar la selección para restaurarla al recargar: ${error.message}`,
+                    true
+                );
+                if (!samDispatchStorageWarningShown) {
+                    samDispatchStorageWarningShown = true;
+                    window.mostrarAlerta(
+                        `No se pudo guardar la selección para restaurarla al recargar: ${error.message}`,
+                        'error'
+                    );
+                }
+            }
+        };
+        const restoreSamDispatchSelection = () => {
+            samDispatchSelectionRestored = true;
+            let storageKey = null;
+            try {
+                storageKey = samDispatchSelectionStorageKey();
+                if (!storageKey) return;
+                const savedSelections = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
+                const restored = restoreSamDispatchSelections(
+                    savedSelections,
+                    getApprovedSamOts(),
+                    samDispatchData?.equiposDisponibles || []
+                );
+                selectedSamOts.clear();
+                restored.forEach((assignment, key) => selectedSamOts.set(key, assignment));
+                persistSamDispatchSelection();
+            } catch (error) {
+                console.error('Error al restaurar la selección de despachos:', error);
+                try {
+                    if (storageKey) sessionStorage.removeItem(storageKey);
+                } catch (storageError) {
+                    console.error('No se pudo limpiar el respaldo inválido de despachos:', storageError);
+                }
+                window.mostrarAlerta(
+                    `No se pudo restaurar la selección guardada de despachos: ${error.message}`,
+                    'error'
+                );
+            }
+        };
+        const exportSamDispatchDocument = async (assignments, dispatchDate, registeredBy, fileName) => {
+            const XLSXModule = await import('xlsx');
+            XLSX = XLSXModule.default || XLSXModule;
+            const worksheet = XLSX.utils.aoa_to_sheet(
+                createSamDispatchWorkbookRows(assignments, dispatchDate, registeredBy)
+            );
+            worksheet['!cols'] = [18, 20, 16, 16, 32, 22, 22, 32, 24, 24, 22, 24, 24]
+                .map(width => ({ wch: width }));
+            if (worksheet['!ref']) worksheet['!autofilter'] = { ref: worksheet['!ref'] };
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, 'Despacho');
+            XLSX.writeFile(workbook, fileName, { compression: true });
+        };
+        const copySamDispatchReportEmail = async report => {
+            const content = createSamDispatchEmail(report);
+            if (navigator.clipboard?.write && window.ClipboardItem) {
+                await navigator.clipboard.write([new window.ClipboardItem({
+                    'text/html': new Blob([content.html], { type: 'text/html' }),
+                    'text/plain': new Blob([content.text], { type: 'text/plain' })
+                })]);
+                return;
+            }
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(content.text);
+                return;
+            }
+            throw new Error('El navegador no permite copiar al portapapeles desde esta página.');
+        };
+        const renderSamDispatchReports = () => {
+            samDispatchReportBatches = groupSamDispatchReports(samDispatchData?.despachos || []);
+            document.getElementById('sam-dispatch-reports-body').innerHTML = samDispatchReportBatches.length
+                ? samDispatchReportBatches.map(report => `<tr>
+                    <td>${window.escapeHtml(report.fechaLote || '—')}</td>
+                    <td>${window.escapeHtml(report.regionales.join(', ') || 'Sin regional')}</td>
+                    <td>${report.records.length.toLocaleString('es-CO')}</td>
+                    <td>${window.escapeHtml(report.usuarios.join(', ') || '—')}</td>
+                    <td>
+                        <button type="button" class="btn-secondary" data-sam-dispatch-report-download
+                            data-report-id="${window.escapeHtml(report.idLote)}">Descargar Excel</button>
+                        <button type="button" class="btn-secondary" data-sam-dispatch-report-email
+                            data-report-id="${window.escapeHtml(report.idLote)}">Copiar correo</button>
+                    </td>
+                </tr>`).join('')
+                : '<tr><td colspan="5">Todavía no hay reportes de despachos guardados.</td></tr>';
+        };
         const renderSamDispatchHistory = () => {
             const history = samDispatchData.historialDespachos || [];
             samDispatchHistoryRows = history;
@@ -3667,9 +3779,14 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
         const renderSamDispatchSelection = () => {
             const approved = getApprovedSamOts();
             const approvedKeys = new Set(approved.map(samOtsKey));
+            let removedSelections = false;
             for (const key of selectedSamOts.keys()) {
-                if (!approvedKeys.has(key)) selectedSamOts.delete(key);
+                if (!approvedKeys.has(key)) {
+                    selectedSamOts.delete(key);
+                    removedSelections = true;
+                }
             }
+            if (removedSelections) persistSamDispatchSelection();
             const visibleApproved = filterAndSortSamDispatchRows(
                 approved,
                 'approved',
@@ -3730,16 +3847,20 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 assignments,
                 'assignment',
                 assignment => [
-                    assignment.record.ott, assignment.record.sol, assignment.record.cliente,
-                    assignment.record.fechaRegistro, assignment.equipment?.imei,
+                    assignment.record.sol, assignment.record.cliente, assignment.record.puesto,
+                    assignment.record.regional, assignment.linea, assignment.equipment?.imei,
                     assignment.equipment?.modelo, assignment.query
                 ],
                 (assignment, key) => key === 'imei'
                     ? assignment.equipment?.imei || ''
-                    : key === 'ott' || key === 'sol'
+                    : key === 'sol'
                         ? assignment.record[key]
                     : key === 'cliente'
                         ? assignment.record.cliente
+                        : key === 'regional'
+                            ? assignment.record.regional
+                        : key === 'linea'
+                            ? assignment.linea
                         : assignment.record[key]
             );
             updateSamDispatchSortButtons('assignment');
@@ -3749,6 +3870,14 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                     return `<tr>
                         <td>${window.escapeHtml(record.sol)}</td>
                         <td>${window.escapeHtml(record.cliente || '')}</td>
+                        <td>${window.escapeHtml(record.puesto || record.motivoServicio || '—')}</td>
+                        <td>${window.escapeHtml(record.regional || '—')}</td>
+                        <td><input type="text" class="samm-dispatch-line" data-samm-dispatch-line
+                            data-ott="${window.escapeHtml(record.ott)}" data-sol="${window.escapeHtml(record.sol)}"
+                            value="${window.escapeHtml(assignment.linea || '')}"
+                            placeholder="Número o Tiene" maxlength="100"
+                            aria-label="Línea asignada para SOL ${window.escapeHtml(record.sol)}"
+                            ${samDispatchSubmitting ? 'disabled' : ''}></td>
                         <td>
                             <input type="search" class="samm-imei-search" data-samm-imei-search
                                 data-ott="${window.escapeHtml(record.ott)}" data-sol="${window.escapeHtml(record.sol)}"
@@ -3756,7 +3885,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                                     ? `${equipment.imei} · ${equipment.modelo || 'Modelo sin dato'}`
                                     : ''))}"
                                 placeholder="Últimos 6 dígitos del IMEI" inputmode="numeric" autocomplete="off"
-                                aria-label="Buscar IMEI para OTT ${window.escapeHtml(record.ott)}"
+                                aria-label="Buscar IMEI para SOL ${window.escapeHtml(record.sol)}"
                                 ${samDispatchSubmitting ? 'disabled' : ''}>
                             <div data-samm-imei-suggestions aria-live="polite">${getSamEquipmentSuggestions(assignment, key)}</div>
                             ${assignment.error ? `<p class="samm-assignment-error">${window.escapeHtml(assignment.error)}</p>` : ''}
@@ -3767,7 +3896,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                             ${samDispatchSubmitting ? 'disabled' : ''}>Quitar</button></td>
                     </tr>`;
                 }).join('')
-                : '<tr><td colspan="4">Selecciona una o varias OT/SOL para crear la lista de asignación.</td></tr>';
+                : '<tr><td colspan="7">Selecciona una o varias OT/SOL para crear la lista de asignación.</td></tr>';
             updateSamDispatchSubmitState();
         };
         const renderSamDispatchAnalytics = () => {
@@ -3792,7 +3921,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             const refreshButton = document.getElementById('samm-dispatch-refresh');
             refreshButton.disabled = true;
             samDispatchHistoryPage = 0;
-            setSamDispatchFeedback('Actualizando OT/SOL y equipos disponibles...');
+            setSamDispatchFeedback('Actualizando OTT/SOL, detalles del reporte y equipos disponibles...');
             try {
                 const response = await apiRequest({ action: 'obtener_despachos_samm' }, { cache: false });
                 const result = await response.json();
@@ -3801,24 +3930,31 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                 }
                 samDispatchData = result.data;
                 document.getElementById('samm-dispatch-history-export').disabled = false;
+                renderSamDispatchReports();
+                if (!samDispatchSelectionRestored) restoreSamDispatchSelection();
                 const availableIds = new Set((samDispatchData.equiposDisponibles || []).map(item => item.id));
+                let selectionChanged = false;
                 for (const assignment of selectedSamOts.values()) {
                     if (assignment.idEquipo && !availableIds.has(assignment.idEquipo)) {
                         assignment.idEquipo = '';
                         assignment.error = 'El equipo dejó de estar disponible; selecciona otro.';
+                        selectionChanged = true;
                     }
                 }
+                if (selectionChanged) persistSamDispatchSelection();
                 renderSamDispatchSelection();
                 renderSamDispatchHistory();
                 renderSamDispatchAnalytics();
                 setSamDispatchFeedback(samDispatchData.fuenteTieneFilas
-                    ? 'OT/SOL y equipos actualizados.'
+                    ? samDispatchData.detallesOttCount
+                        ? `OT/SOL actualizadas. Puesto disponible para ${samDispatchData.detallesOttCoincidencias || 0} solicitudes; se conservan ${samDispatchData.detallesOttCount} detalles OTT.`
+                        : 'OT/SOL actualizadas. Pega el reporte TEMP en Pegar_DetalleOTT para completar puesto/sucursal y motivo.'
                     : 'La hoja Pegar_GestionOts está lista. Pega el reporte SAMM y actualiza.');
                 return true;
             } catch (error) {
                 console.error('Error al cargar despachos SAMM:', error);
                 const message = error.message === 'Accion no permitida'
-                    ? 'La versión publicada de Apps Script aún no reconoce Despachos. Publica una nueva versión con apps-script/Code.gs; al consultarla se crearán Pegar_GestionOts, Despachos equipos y la tabla de historial resumida por SOL dentro de Inventario Comunicaciones.'
+                    ? 'La versión publicada de Apps Script aún no reconoce Despachos. Publica una nueva versión con apps-script/Code.gs; al consultarla se crearán Pegar_GestionOts, Pegar_DetalleOTT, Despachos equipos y la tabla de historial resumida por SOL dentro de Inventario Comunicaciones.'
                     : error.message;
                 setSamDispatchFeedback(`No se pudieron cargar los despachos: ${message}`, true);
                 window.mostrarAlerta(message, 'error');
@@ -3828,6 +3964,39 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             }
         };
         document.getElementById('samm-dispatch-refresh').addEventListener('click', window.cargarSamOtsDespachos);
+        document.getElementById('sam-dispatch-reports-body').addEventListener('click', async event => {
+            const button = event.target.closest(
+                '[data-sam-dispatch-report-download], [data-sam-dispatch-report-email]'
+            );
+            if (!button) return;
+            const report = samDispatchReportBatches.find(item => item.idLote === button.dataset.reportId);
+            if (!report) {
+                window.mostrarAlerta('No se encontró el reporte de despacho seleccionado. Actualiza Reportes.', 'error');
+                return;
+            }
+            button.disabled = true;
+            const feedback = document.getElementById('sam-dispatch-reports-feedback');
+            try {
+                if (button.hasAttribute('data-sam-dispatch-report-download')) {
+                    await exportSamDispatchDocument(
+                        report.records,
+                        report.fechaLote,
+                        report.usuarios.join(', '),
+                        `Despacho_Equipos_${report.fechaLote || reportFileDate()}_${report.idLote.slice(0, 8)}.xlsx`
+                    );
+                    feedback.textContent = `Se descargó el reporte del ${report.fechaLote}.`;
+                } else {
+                    await copySamDispatchReportEmail(report);
+                    feedback.textContent = 'El correo del despacho se copió al portapapeles.';
+                }
+            } catch (error) {
+                console.error('Error al procesar el reporte de despacho:', error);
+                feedback.textContent = `No se pudo completar la acción: ${error.message}`;
+                window.mostrarAlerta(feedback.textContent, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        });
         document.getElementById('samm-dispatch-history-export').addEventListener('click', async event => {
             const button = event.currentTarget;
             if (!samDispatchData) {
@@ -3888,10 +4057,11 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             if (!record) return;
             const key = samOtsKey(record);
             if (checkbox.checked) {
-                selectedSamOts.set(key, { record, idEquipo: '', error: '' });
+                selectedSamOts.set(key, { record, idEquipo: '', linea: '', error: '' });
             } else {
                 selectedSamOts.delete(key);
             }
+            persistSamDispatchSelection();
             renderSamDispatchSelection();
         });
         document.getElementById('samm-approved-previous').addEventListener('click', () => {
@@ -3937,6 +4107,14 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             }
 
             const search = event.target.closest('[data-samm-imei-search]');
+            const lineInput = event.target.closest('[data-samm-dispatch-line]');
+            if (lineInput && !samDispatchSubmitting) {
+                const assignment = selectedSamOts.get(`${lineInput.dataset.ott}\u0000${lineInput.dataset.sol}`);
+                if (!assignment) return;
+                assignment.linea = lineInput.value;
+                persistSamDispatchSelection();
+                return;
+            }
             if (!search || samDispatchSubmitting) return;
             const key = `${search.dataset.ott}\u0000${search.dataset.sol}`;
             const assignment = selectedSamOts.get(key);
@@ -3944,6 +4122,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             assignment.query = search.value;
             assignment.idEquipo = '';
             assignment.error = '';
+            persistSamDispatchSelection();
             const row = search.closest('tr');
             row.querySelector('[data-samm-imei-suggestions]').innerHTML =
                 getSamEquipmentSuggestions(assignment, key);
@@ -3990,6 +4169,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                     assignment.idEquipo = equipment.id;
                     assignment.query = '';
                     assignment.error = '';
+                    persistSamDispatchSelection();
                     renderSamDispatchSelection();
                 }
                 return;
@@ -3997,6 +4177,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             const button = event.target.closest('[data-samm-assignment-remove]');
             if (!button || samDispatchSubmitting) return;
             selectedSamOts.delete(`${button.dataset.ott}\u0000${button.dataset.sol}`);
+            persistSamDispatchSelection();
             renderSamDispatchSelection();
         });
         document.getElementById('samm-equipment-dispatches').addEventListener('click', event => {
@@ -4025,20 +4206,37 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             renderSamDispatchSelection();
             setSamDispatchFeedback(`Registrando ${assignments.length} asignación${assignments.length === 1 ? '' : 'es'}...`);
             let succeeded = 0;
+            const successfulAssignments = [];
             const failedAssignments = [];
+            const batchId = window.crypto?.randomUUID
+                ? window.crypto.randomUUID()
+                : `sam-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            const batchDate = reportFileDate();
+            const registeredBy = sessionStorage.getItem('g4sLoggedUser') || '';
             for (const [key, assignment] of assignments) {
                 try {
                     const response = await apiRequest({
                         action: 'registrar_despacho_samm',
                         ott: assignment.record.ott,
                         sol: assignment.record.sol,
-                        idEquipo: assignment.idEquipo
+                        idEquipo: assignment.idEquipo,
+                        idLote: batchId,
+                        fechaLote: batchDate,
+                        linea: assignment.linea || ''
                     });
                     const result = await response.json();
                     if (result.status !== 'success') {
                         throw new Error(result.message || 'No se pudo registrar el despacho');
                     }
                     selectedSamOts.delete(key);
+                    successfulAssignments.push({
+                        record: assignment.record,
+                        equipment: (samDispatchData?.equiposDisponibles || [])
+                            .find(item => item.id === assignment.idEquipo),
+                        dispatch: result.data || {},
+                        linea: assignment.linea || ''
+                    });
+                    persistSamDispatchSelection();
                     succeeded++;
                 } catch (error) {
                     console.error(`Error al registrar despacho para ${assignment.record.ott}:`, error);
@@ -4046,21 +4244,48 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
                     failedAssignments.push({ assignment, message: error.message });
                 }
             }
+            renderSamDispatchSelection();
+
+            let dispatchDocumentError = '';
+            if (successfulAssignments.length) {
+                try {
+                    await exportSamDispatchDocument(
+                        successfulAssignments,
+                        batchDate,
+                        registeredBy,
+                        `Despacho_Equipos_${batchDate}_${batchId.slice(0, 8)}.xlsx`
+                    );
+                } catch (error) {
+                    console.error('Error al exportar el documento de despacho:', error);
+                    dispatchDocumentError = error.message;
+                    window.mostrarAlerta(
+                        `Los despachos se registraron, pero no se pudo generar el Excel: ${error.message}`,
+                        'error'
+                    );
+                }
+            }
             samDispatchSubmitting = false;
             document.getElementById('samm-dispatch-refresh').disabled = false;
             renderSamDispatchSelection();
-
             const refreshed = succeeded ? await window.cargarSamOtsDespachos() : true;
+            const documentStatus = successfulAssignments.length
+                ? dispatchDocumentError
+                    ? ` No se pudo generar el Excel: ${dispatchDocumentError}`
+                    : ' Se descargó el Excel del despacho.'
+                : '';
             if (failedAssignments.length) {
                 const details = failedAssignments.map(({ assignment, message }) =>
                     `${assignment.record.ott} / SOL ${assignment.record.sol}: ${message}`
                 ).join(' · ');
                 setSamDispatchFeedback(
-                    `Se registraron ${succeeded}; ${failedAssignments.length} requieren atención. ${details}`,
+                    `Se registraron ${succeeded}; ${failedAssignments.length} requieren atención.${documentStatus} ${details}`,
                     true
                 );
             } else if (succeeded && refreshed) {
-                setSamDispatchFeedback(`Se registraron ${succeeded} asignación${succeeded === 1 ? '' : 'es'} y se actualizaron los equipos disponibles.`);
+                setSamDispatchFeedback(
+                    `Se registraron ${succeeded} asignación${succeeded === 1 ? '' : 'es'} y se actualizaron los equipos disponibles.${documentStatus}`,
+                    Boolean(dispatchDocumentError)
+                );
             }
         });
 
@@ -5689,6 +5914,7 @@ import { createMonthlyDispatchWorkbook } from "./services/monthly-dispatch-workb
             if (tabName === 'capmovil') window.cargarCapMovil();
             if (tabName === 'solicitudes') window.cargarSolicitudes();
             if (tabName === 'reportes') {
+                window.cargarSamOtsDespachos();
                 window.cargarAnaliticaInventario();
                 window.cargarGastosMensuales();
             }

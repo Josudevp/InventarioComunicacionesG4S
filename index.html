@@ -464,6 +464,25 @@
                     <p id="reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
                     <p class="helper-text">El stock base se calcula por artículo desde su saldo inicial y los movimientos anteriores al mes; no se suma a las salidas confirmadas. Los subtotales usan el costo actual del catálogo como referencia, no un costo histórico.</p>
                 </div>
+                <section class="dashboard-panel" aria-labelledby="sam-dispatch-reports-title">
+                    <div class="dashboard-panel-heading">
+                        <div>
+                            <h2 id="sam-dispatch-reports-title">Reportes de despachos de equipos</h2>
+                            <p>Reportes guardados de las tandas registradas. Descarga el Excel nuevamente o copia el correo de salida.</p>
+                        </div>
+                    </div>
+                    <div class="catalog-table-wrap">
+                        <table class="catalog-table">
+                            <thead><tr>
+                                <th>Fecha</th><th>Regional</th><th>Equipos</th><th>Registrado por</th><th>Acciones</th>
+                            </tr></thead>
+                            <tbody id="sam-dispatch-reports-body">
+                                <tr><td colspan="5">Actualiza Despachos para consultar los reportes guardados.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p id="sam-dispatch-reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
+                </section>
                 <section id="monthly-expense-reports" class="dashboard-panel dashboard-insights-panel" aria-labelledby="monthly-expense-reports-title">
                     <div class="dashboard-panel-heading">
                         <div>
@@ -716,13 +735,15 @@
                     </section>
                     <form id="samm-dispatch-form" class="samm-dispatch-subpanel samm-dispatch-assignment-panel">
                         <h2>Asignación de equipos</h2>
-                        <p class="samm-assignment-help">Busca cada equipo por sus últimos 6 dígitos de IMEI y elige una sugerencia.</p>
+                        <p class="samm-assignment-help">Pega el reporte de detalle en <code>Pegar_DetalleOTT</code>; la APP completa el puesto y muestra la regional. En Línea escribe el número asignado o <code>Tiene</code>; luego busca cada equipo por sus últimos 6 dígitos de IMEI y elige una sugerencia.</p>
                         <div class="samm-table-toolbar">
                             <div class="samm-table-sort-controls">
                                 <label class="sr-only" for="samm-assignment-sort">Ordenar asignaciones</label>
                                 <select id="samm-assignment-sort" data-samm-table-sort-field="assignment">
                                     <option value="sol|number">SOL</option>
                                     <option value="cliente|text">Cliente</option>
+                                    <option value="puesto|text">Puesto</option>
+                                    <option value="regional|text">Regional</option>
                                     <option value="imei|number">IMEI</option>
                                 </select>
                                 <div class="samm-sort-direction-group">
@@ -734,10 +755,10 @@
                         <div class="catalog-table-wrap">
                             <table class="catalog-table samm-dispatch-table samm-assignment-table">
                                 <thead><tr>
-                                    <th>SOL</th><th>Cliente</th><th>Equipo / IMEI</th>
+                                    <th>SOL</th><th>Cliente</th><th>Puesto</th><th>Regional</th><th>Línea</th><th>Equipo / IMEI</th>
                                     <th></th>
                                 </tr></thead>
-                                <tbody id="samm-assignment-body"><tr><td colspan="4">Selecciona una o varias OT/SOL para crear la lista de asignación.</td></tr></tbody>
+                                <tbody id="samm-assignment-body"><tr><td colspan="7">Selecciona una o varias OT/SOL para crear la lista de asignación.</td></tr></tbody>
                             </table>
                         </div>
                         <button type="submit" class="btn-primary" id="samm-dispatch-submit" disabled>Registrar asignaciones</button>

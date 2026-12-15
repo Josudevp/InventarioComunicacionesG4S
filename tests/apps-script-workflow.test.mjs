@@ -292,38 +292,65 @@ function samOtsRow({
   sol = '15000',
   estadoOt = 'Aprobada',
   estadoSol = 'Aprobado',
+  tipoServicio = '01 Requerimiento elementos comunicación',
+  puesto = '',
+  motivoServicio = '',
   fechaCierre = '2026-10-25 10:00'
 } = {}) {
-  const row = Array(21).fill('');
+  const row = Array(23).fill('');
   row[0] = ott;
   row[2] = 'Cliente';
   row[6] = 'Regional';
   row[8] = 'Ciudad';
-  row[9] = '01 Requerimiento elementos comunicación';
+  row[9] = tipoServicio;
   row[10] = '2026-10-20 09:00';
   row[12] = fechaCierre;
   row[15] = estadoOt;
   row[16] = sol;
   row[18] = estadoSol;
   row[20] = '5';
+  row[21] = puesto;
+  row[22] = motivoServicio;
   return row;
 }
 
 function writeSamOtsSource(spreadsheet, sheetName, rows) {
-  const headers = Array(21).fill('');
+  const headers = Array(23).fill('');
   headers[0] = 'OTT';
   headers[2] = 'Cliente';
   headers[6] = 'Region';
   headers[8] = 'Ciudad';
-  headers[9] = 'Tipo Serv.';
+  headers[9] = 'Tipo de Servicio';
   headers[10] = 'Fecha Registro';
   headers[12] = 'Fecha cierre';
   headers[15] = 'estado OT';
   headers[16] = 'SOL';
   headers[18] = 'estado SOL';
   headers[20] = 'Dias';
-  const sheet = spreadsheet.insertSheet(sheetName);
+  headers[21] = 'Sucursal';
+  headers[22] = 'Motivo del Servicio';
+  const sheet = spreadsheet.getSheetByName(sheetName) || spreadsheet.insertSheet(sheetName);
+  sheet.clearContents();
   sheet.getRange(1, 1, rows.length + 1, headers.length).setValues([headers, ...rows]);
+  return sheet;
+}
+
+function writeSamOtsDetailReport(spreadsheet, details) {
+  const rows = Array.from({ length: Math.max(1, details.length) * 18 }, () => Array(37).fill(''));
+  details.forEach((detail, index) => {
+    const start = index * 18;
+    rows[start][5] = detail.ott;
+    if (detail.puesto) {
+      rows[start + 2][21] = 'SUCURSAL:';
+      rows[start + 2][24] = detail.puesto;
+    }
+    rows[start + 5][0] = 'MOTIVO DEL SERVICIO:';
+    rows[start + 7][0] = detail.motivoServicio || '';
+  });
+  const sheet = spreadsheet.getSheetByName('Pegar_DetalleOTT') ||
+    spreadsheet.insertSheet('Pegar_DetalleOTT');
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
   return sheet;
 }
 
@@ -1630,7 +1657,7 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
   const token = 'samm-dispatch-read-session';
   sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
   writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
-    samOtsRow(),
+    samOtsRow({ puesto: 'Sucursal Norte', motivoServicio: 'Cambio por daño' }),
     samOtsRow({ ott: 'OTT - 101', sol: '15001', estadoSol: 'Anulado' }),
     samOtsRow({ ott: 'OTT - 102', sol: '15002', estadoOt: 'Recibido a Satisfaccion', estadoSol: 'Despachado' }),
     samOtsRow({ ott: 'OTT - 108', sol: '15002', estadoOt: 'Recibido a Satisfaccion', estadoSol: 'Despachado' }),
@@ -1657,6 +1684,8 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
 
   assert.equal(result.status, 'success');
   assert.deepEqual(result.data.aprobadas.map(item => item.ott), ['OTT - 100']);
+  assert.equal(result.data.aprobadas[0].puesto, 'Sucursal Norte');
+  assert.equal(result.data.aprobadas[0].motivoServicio, 'Cambio por daño');
   assert.deepEqual(result.data.despachadas.map(item => item.ott), ['OTT - 102', 'OTT - 108']);
   assert.equal(result.data.despachadas[0].fechaRegistro, '2026-10-20 09:00');
   assert.equal(result.data.despachadas[0].regional, 'Regional');
@@ -1676,6 +1705,92 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
   assert.equal(dispatchHistoryExport.getRange(3, 1).getValue(), '15007');
   assert.equal(dispatchHistoryExport.getLastRow(), 3);
   assert.equal(dispatchHistoryExport.frozenRows, 1);
+});
+
+test('SAMM dispatch reader joins TEMP report fields to approved requests by OTT', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-temp-detail-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 34918', sol: '15000' }),
+    samOtsRow({ ott: 'OTT - 34919', sol: '15001' })
+  ]);
+  writeSamOtsDetailReport(spreadsheet, [
+    {
+      ott: 'OTT - 34918',
+      puesto: '3800031874 COORDINADORA D1',
+      motivoServicio: 'Asignación de equipo de comunicación'
+    },
+    { ott: 'OTT - 34919', puesto: '', motivoServicio: 'Puesto alterno desde el motivo' }
+  ]);
+
+  const result = response(context.doPost({
+    postData: { contents: JSON.stringify({ action: 'obtener_despachos_samm', token }) }
+  }));
+
+  assert.equal(result.status, 'success');
+  assert.equal(result.data.aprobadas.length, 2);
+  assert.equal(result.data.aprobadas[0].sol, '15000');
+  assert.equal(result.data.aprobadas[0].puesto, '3800031874 COORDINADORA D1');
+  assert.equal(result.data.aprobadas[0].motivoServicio, 'Asignación de equipo de comunicación');
+  assert.equal(result.data.aprobadas[1].puesto, 'Puesto alterno desde el motivo');
+  assert.equal(result.data.detallesOttCount, 2);
+  assert.equal(result.data.detallesOttCoincidencias, 2);
+});
+
+test('weekly SAMM imports preserve pending requests and their TEMP details', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-weekly-import-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = () => response(context.doPost({
+    postData: { contents: JSON.stringify({ action: 'obtener_despachos_samm', token }) }
+  }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 34918', sol: '15000' })
+  ]);
+  writeSamOtsDetailReport(spreadsheet, [{
+    ott: 'OTT - 34918',
+    puesto: 'Sucursal anterior',
+    motivoServicio: 'Solicitud anterior'
+  }]);
+
+  assert.deepEqual(post().data.aprobadas.map(record => record.ott), ['OTT - 34918']);
+
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 34919', sol: '15001' })
+  ]);
+  writeSamOtsDetailReport(spreadsheet, [{
+    ott: 'OTT - 34919',
+    puesto: 'Sucursal nueva',
+    motivoServicio: 'Solicitud nueva'
+  }]);
+  const weeklyResult = post();
+  assert.deepEqual(weeklyResult.data.aprobadas.map(record => record.ott), [
+    'OTT - 34918', 'OTT - 34919'
+  ]);
+  assert.equal(weeklyResult.data.aprobadas[0].puesto, 'Sucursal anterior');
+  assert.equal(weeklyResult.data.aprobadas[1].puesto, 'Sucursal nueva');
+
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 34918', sol: '15000', estadoSol: 'Finalizado' }),
+    samOtsRow({ ott: 'OTT - 34920', sol: '15002' })
+  ]);
+  writeSamOtsDetailReport(spreadsheet, [{
+    ott: 'OTT - 34920',
+    puesto: 'Sucursal más reciente',
+    motivoServicio: 'Solicitud reciente'
+  }]);
+  const updatedResult = post();
+  assert.deepEqual(updatedResult.data.aprobadas.map(record => record.ott), [
+    'OTT - 34919', 'OTT - 34920'
+  ]);
+  assert.equal(updatedResult.data.aprobadas[0].puesto, 'Sucursal nueva');
+  assert.equal(updatedResult.data.aprobadas[1].puesto, 'Sucursal más reciente');
+
+  const storedRows = spreadsheet.getSheetByName(context.CONFIG.samOtsHistorySheet)
+    .getDataRange().getValues();
+  assert.equal(storedRows.length, 4);
+  assert.equal(storedRows.find(row => row[0] === 'OTT - 34918')[11], 'Finalizado');
 });
 
 test('SAMM dispatch analytics summarizes monthly percentages, regional SOLs, management time, and app users', () => {
@@ -1835,6 +1950,29 @@ test('SAMM open management age uses calendar days through the reference date', (
   assert.equal(period.days, 72);
 });
 
+test('SAMM dispatch sheet adds report columns without changing existing dispatch rows', () => {
+  const { context, spreadsheet } = createRuntime();
+  const sheet = spreadsheet.insertSheet(context.CONFIG.equipmentDispatchesSheet);
+  const legacyHeaders = context.CONFIG.equipmentDispatchHeaders.slice(0, 19);
+  const legacyRow = Array(legacyHeaders.length).fill('');
+  legacyRow[0] = 'dispatch-existing';
+  legacyRow[4] = 'OTT - old';
+  legacyRow[5] = '14999';
+  sheet.getRange(1, 1, 1, legacyHeaders.length).setValues([legacyHeaders]);
+  sheet.getRange(2, 1, 1, legacyRow.length).setValues([legacyRow]);
+
+  const migrated = context.equipmentDispatchSheet_();
+
+  assert.deepEqual(
+    Array.from(migrated.getRange(1, 1, 1, context.CONFIG.equipmentDispatchHeaders.length).getValues()[0]),
+    Array.from(context.CONFIG.equipmentDispatchHeaders)
+  );
+  assert.deepEqual(
+    Array.from(migrated.getRange(2, 1, 1, legacyRow.length).getValues()[0]),
+    legacyRow
+  );
+});
+
 test('SAMM dispatch registration archives only an available phone and preserves its dispatch record', () => {
   const { context, spreadsheet, sessionEntries } = createRuntime();
   const token = 'samm-dispatch-save-session';
@@ -1843,7 +1981,7 @@ test('SAMM dispatch registration archives only an available phone and preserves 
     postData: { contents: JSON.stringify({ ...payload, token }) }
   }));
   writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
-    samOtsRow({ fechaCierre: '25/10/2026 10:00:00 AM' })
+    samOtsRow({ fechaCierre: '25/10/2026 10:00:00 AM', puesto: 'Sucursal Norte' })
   ]);
   const equipment = context.equipmentSheet_();
   equipment.getRange(2, 1, 3, context.CONFIG.equipmentHeaders.length).setValues([
@@ -1856,7 +1994,10 @@ test('SAMM dispatch registration archives only an available phone and preserves 
     action: 'registrar_despacho_samm',
     ott: 'OTT - 100',
     sol: '15000',
-    idEquipo: 'phone-available'
+    idEquipo: 'phone-available',
+    idLote: 'batch-2026-12-15',
+    fechaLote: '2026-12-15',
+    linea: 'Tiene'
   });
 
   assert.equal(result.status, 'success');
@@ -1866,6 +2007,10 @@ test('SAMM dispatch registration archives only an available phone and preserves 
   assert.equal(dispatches.getRange(2, 3).getValue(), '2026-10');
   assert.equal(dispatches.getRange(2, 5).getValue(), 'OTT - 100');
   assert.equal(dispatches.getRange(2, 16).getValue(), '354696572315130');
+  assert.equal(dispatches.getRange(2, 20).getValue(), 'batch-2026-12-15');
+  assert.equal(dispatches.getRange(2, 21).getValue(), '2026-12-15');
+  assert.equal(dispatches.getRange(2, 22).getValue(), 'Tiene');
+  assert.equal(dispatches.getRange(2, 23).getValue(), 'Sucursal Norte');
   const dispatchHistoryExport = spreadsheet.getSheetByName(context.CONFIG.dispatchHistoryExportSheet);
   assert.equal(dispatchHistoryExport.getRange(2, 1).getValue(), '15000');
   assert.equal(equipment.rows.some(row => row[0] === 'phone-available'), false);
@@ -1887,6 +2032,12 @@ test('SAMM dispatch registration archives only an available phone and preserves 
   assert.equal(duplicate.status, 'error');
   assert.match(duplicate.message, /ya fue gestionada en la aplicación/i);
   assert.equal(dispatches.getLastRow(), 2);
+
+  const refreshed = post({ action: 'obtener_despachos_samm' });
+  assert.equal(refreshed.status, 'success');
+  assert.equal(refreshed.data.despachos[0].idLote, 'batch-2026-12-15');
+  assert.equal(refreshed.data.despachos[0].linea, 'Tiene');
+  assert.equal(refreshed.data.despachos[0].puesto, 'Sucursal Norte');
 });
 
 test('SAMM dispatch registration rejects cancelled or non-approved requests and unavailable phones', () => {
@@ -1931,7 +2082,6 @@ test('SAMM dispatch registration rejects cancelled or non-approved requests and 
     sol: '15002',
     idEquipo: 'phone-available'
   });
-
   assert.equal(cancelled.status, 'error');
   assert.equal(nonApproved.status, 'error');
   assert.equal(unavailable.status, 'error');
