@@ -3377,9 +3377,14 @@ function getSamEquipmentDispatchData_(session) {
   var ottDetails = readSamOtsDetails_();
   var dispatchSheet = equipmentDispatchSheet_();
   var dispatchRows = dispatchSheet.getDataRange().getValues();
-  var managedKeys = new Set(dispatchRows.slice(1).map(function(row) {
-    return samOtsIdentityKey_({ ott: row[4], sol: row[5] });
-  }));
+  var managedSols = new Set(dispatchRows.slice(1).map(function(row) {
+    return samOtsSolKey_(row[5]);
+  }).filter(Boolean));
+  source.records.forEach(function(record) {
+    if (normalizeSamOtsStatus_(record.estadoSol) === "despachado") {
+      managedSols.add(samOtsSolKey_(record.sol));
+    }
+  });
   var approved = [];
   var dispatched = [];
   source.records.forEach(function(record) {
@@ -3387,7 +3392,7 @@ function getSamEquipmentDispatchData_(session) {
     var status = normalizeSamOtsStatus_(record.estadoSol);
     if (status === "aprobado" &&
         normalizeSamOtsStatus_(record.estadoOt) === "aprobada" &&
-        !managedKeys.has(samOtsIdentityKey_(record))) {
+        !managedSols.has(samOtsSolKey_(record.sol))) {
       approved.push(publicSamOtsRecord_(record, ottDetails.byOtt));
     }
     if (status === "despachado") dispatched.push(publicSamOtsRecord_(record, ottDetails.byOtt));
@@ -3769,6 +3774,13 @@ function registerSamEquipmentDispatch_(data, session, batchContext) {
         !isCancelledSamOtsRecord_(record);
     });
     if (!request) throw new Error("La OT debe seguir en estado Aprobada y la SOL en Aprobado en Pegar_GestionOts. Actualiza la lista.");
+    var solKey = samOtsSolKey_(sol);
+    if (source.records.some(function(record) {
+      return samOtsSolKey_(record.sol) === solKey &&
+        normalizeSamOtsStatus_(record.estadoSol) === "despachado";
+    })) {
+      throw new Error("La SOL ya figura como despachada en Gestión OTs.");
+    }
 
     var dispatchSheet = equipmentDispatchSheet_();
     var dispatchRows = dispatchSheet.getDataRange().getValues();
@@ -3776,6 +3788,11 @@ function registerSamEquipmentDispatch_(data, session, batchContext) {
       return clean_(row[4], 100) === ott && clean_(row[5], 50) === sol;
     });
     if (alreadyManaged) throw new Error("Esta OT/SOL ya fue gestionada en la aplicación.");
+    var alreadyManagedSol = dispatchRows.slice(1).some(function(row) {
+      return samOtsSolKey_(row[5]) === solKey &&
+        (!batchId || clean_(row[19], 100) !== batchId);
+    });
+    if (alreadyManagedSol) throw new Error("La SOL ya fue gestionada en la aplicación.");
     var equipmentSheet = equipmentSheet_();
     var equipmentRows = equipmentSheet.getDataRange().getValues();
     var equipmentDisplayRows = equipmentSheet.getDataRange().getDisplayValues();
@@ -3932,60 +3949,59 @@ function readSamOtsInput_() {
     return { records: [] };
   }
 
-  var headerLimit = Math.min(rowCount, 20);
-  var headerRows = sheet.getRange(1, 1, headerLimit, columnCount).getDisplayValues();
-  var columns = null;
-  var headerRow = 0;
+  var sourceRange = sheet.getRange(1, 1, rowCount, columnCount);
+  var values = sourceRange.getValues();
+  var displayValues = sourceRange.getDisplayValues();
+  var tables = [];
   var required = [
     "ott", "cliente", "regional", "ciudad", "tipoServicio", "fechaRegistro",
     "fechaCierre", "estadoOt", "sol", "estadoSol", "diasGestion"
   ];
-  for (var rowIndex = 0; rowIndex < headerRows.length; rowIndex++) {
-    var candidate = samOtsColumns_(headerRows[rowIndex]);
+  for (var rowIndex = 0; rowIndex < displayValues.length; rowIndex++) {
+    var candidate = samOtsColumns_(displayValues[rowIndex]);
     if (required.every(function(key) { return candidate[key] >= 0; })) {
-      columns = candidate;
-      headerRow = rowIndex + 1;
-      break;
+      tables.push({ headerIndex: rowIndex, columns: candidate });
     }
   }
-  if (!columns) {
+  if (!tables.length) {
     throw new Error("No se reconocen los encabezados de Gestión OTs. Pega el reporte SAMM completo en " +
       CONFIG.samOtsSheet + " conservando los encabezados originales.");
   }
 
-  if (rowCount <= headerRow) return { records: [] };
-  var range = sheet.getRange(headerRow + 1, 1, rowCount - headerRow, columnCount);
-  var values = range.getValues();
-  var displayValues = range.getDisplayValues();
   var records = [];
-  for (var i = 0; i < values.length; i++) {
-    var raw = values[i];
-    var display = displayValues[i] || [];
-    var ott = clean_(display[columns.ott], 100);
-    var sol = clean_(display[columns.sol], 50);
-    if (!ott && !sol) continue;
-    if (!ott || !sol) {
-      throw new Error("La fila " + (headerRow + i + 1) + " de " + CONFIG.samOtsSheet +
-        " debe contener tanto OTT como SOL.");
+  tables.forEach(function(table, tableIndex) {
+    var endIndex = tableIndex + 1 < tables.length
+      ? tables[tableIndex + 1].headerIndex
+      : rowCount;
+    for (var rowIndex = table.headerIndex + 1; rowIndex < endIndex; rowIndex++) {
+      var raw = values[rowIndex];
+      var display = displayValues[rowIndex] || [];
+      var ott = clean_(display[table.columns.ott], 100);
+      var sol = clean_(display[table.columns.sol], 50);
+      if (!ott && !sol) continue;
+      if (!ott || !sol) {
+        throw new Error("La fila " + (rowIndex + 1) + " de " + CONFIG.samOtsSheet +
+          " debe contener tanto OTT como SOL.");
+      }
+      records.push({
+        ott: ott,
+        sol: sol,
+        cliente: clean_(display[table.columns.cliente], 200),
+        regional: clean_(display[table.columns.regional], 100),
+        ciudad: clean_(display[table.columns.ciudad], 150),
+        tipoServicio: clean_(display[table.columns.tipoServicio], 200),
+        puesto: table.columns.puesto >= 0 ? clean_(display[table.columns.puesto], 200) : "",
+        motivoServicio: table.columns.motivoServicio >= 0 ? clean_(display[table.columns.motivoServicio], 500) : "",
+        fechaRegistro: samOtsDisplayDate_(raw[table.columns.fechaRegistro], display[table.columns.fechaRegistro]),
+        fechaCierre: samOtsDisplayDate_(raw[table.columns.fechaCierre], display[table.columns.fechaCierre]),
+        fechaRegistroRaw: raw[table.columns.fechaRegistro],
+        fechaCierreRaw: raw[table.columns.fechaCierre],
+        estadoOt: clean_(display[table.columns.estadoOt], 100),
+        estadoSol: clean_(display[table.columns.estadoSol], 100),
+        diasGestion: clean_(display[table.columns.diasGestion], 50)
+      });
     }
-    records.push({
-      ott: ott,
-      sol: sol,
-      cliente: clean_(display[columns.cliente], 200),
-      regional: clean_(display[columns.regional], 100),
-      ciudad: clean_(display[columns.ciudad], 150),
-      tipoServicio: clean_(display[columns.tipoServicio], 200),
-      puesto: columns.puesto >= 0 ? clean_(display[columns.puesto], 200) : "",
-      motivoServicio: columns.motivoServicio >= 0 ? clean_(display[columns.motivoServicio], 500) : "",
-      fechaRegistro: samOtsDisplayDate_(raw[columns.fechaRegistro], display[columns.fechaRegistro]),
-      fechaCierre: samOtsDisplayDate_(raw[columns.fechaCierre], display[columns.fechaCierre]),
-      fechaRegistroRaw: raw[columns.fechaRegistro],
-      fechaCierreRaw: raw[columns.fechaCierre],
-      estadoOt: clean_(display[columns.estadoOt], 100),
-      estadoSol: clean_(display[columns.estadoSol], 100),
-      diasGestion: clean_(display[columns.diasGestion], 50)
-    });
-  }
+  });
   return { records: records };
 }
 
@@ -4294,6 +4310,10 @@ function samOtsIdentityKey_(record) {
   var ott = normalizeSamOtsOttKey_(record.ott);
   var sol = clean_(record.sol, 50).toUpperCase().replace(/\s+/g, "");
   return ott && sol ? ott + "\u0000" + sol : "";
+}
+
+function samOtsSolKey_(value) {
+  return clean_(value, 50).toUpperCase().replace(/\s+/g, "");
 }
 
 function normalizeSamOtsStatus_(value) {

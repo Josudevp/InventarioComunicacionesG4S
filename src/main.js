@@ -3473,15 +3473,19 @@ import {
         };
         const samOtsCollator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
         const samOtsKey = record => `${record.ott}\u0000${record.sol}`;
+        const samSolKey = value => String(value || '').trim().toUpperCase().replace(/\s+/g, '');
         const normalizeSamOtsStatus = value => String(value || '').trim().toLowerCase().normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
-        const getManagedSamOtsKeys = () => new Set((samDispatchData?.despachos || []).map(samOtsKey));
+        const getManagedSamSolKeys = () => new Set([
+            ...(samDispatchData?.despachadas || []),
+            ...(samDispatchData?.despachos || [])
+        ].map(record => samSolKey(record.sol)).filter(Boolean));
         const getApprovedSamOts = () => {
-            const managed = getManagedSamOtsKeys();
+            const managedSols = getManagedSamSolKeys();
             return (samDispatchData?.aprobadas || []).filter(record =>
                 normalizeSamOtsStatus(record.estadoOt) === 'aprobada' &&
                 normalizeSamOtsStatus(record.estadoSol) === 'aprobado' &&
-                !managed.has(samOtsKey(record))
+                !managedSols.has(samSolKey(record.sol))
             );
         };
         const samOtsStatusLabel = value => value || '—';
@@ -3800,7 +3804,7 @@ import {
             );
             updateSamDispatchSortButtons('approved');
             document.getElementById('samm-dispatch-status-summary').textContent =
-                `Pendientes: ${approved.length} · Ya gestionadas en la app: ${getManagedSamOtsKeys().size}`;
+                `Pendientes: ${approved.length} · SOL despachadas/gestionadas: ${getManagedSamSolKeys().size}`;
             const pageCount = Math.max(1, Math.ceil(visibleApproved.length / samOtsPageSize));
             samOtsPage = Math.min(samOtsPage, pageCount - 1);
             const pageStart = samOtsPage * samOtsPageSize;

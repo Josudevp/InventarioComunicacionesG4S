@@ -1709,6 +1709,51 @@ test('SAMM dispatch reader separates approved, dispatched, cancelled, and other 
   assert.equal(dispatchHistoryExport.frozenRows, 1);
 });
 
+test('SAMM dispatch reader excludes SOLs already dispatched in SAMM or managed in the app', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-managed-sol-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 100', sol: '15000' }),
+    samOtsRow({ ott: 'OTT - 101', sol: '15000', estadoSol: 'Despachado' }),
+    samOtsRow({ ott: 'OTT - 102', sol: '15001' }),
+    samOtsRow({ ott: 'OTT - 103', sol: '15002' })
+  ]);
+  const dispatches = context.equipmentDispatchSheet_();
+  const savedDispatch = Array(context.CONFIG.equipmentDispatchHeaders.length).fill('');
+  savedDispatch[0] = 'dispatch-existing';
+  savedDispatch[4] = 'OTT - 104';
+  savedDispatch[5] = '15001';
+  dispatches.getRange(2, 1, 1, savedDispatch.length).setValues([savedDispatch]);
+  context.equipmentSheet_().getRange(2, 1, 1, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-available', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315130', 'BODEGA']
+  ]);
+
+  const result = post({ action: 'obtener_despachos_samm' });
+
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.data.aprobadas.map(record => record.ott), ['OTT - 103']);
+  const samDispatched = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 100',
+    sol: '15000',
+    idEquipo: 'phone-available'
+  });
+  assert.equal(samDispatched.status, 'error');
+  assert.match(samDispatched.message, /SOL ya figura como despachada/i);
+  const appManaged = post({
+    action: 'registrar_despacho_samm',
+    ott: 'OTT - 102',
+    sol: '15001',
+    idEquipo: 'phone-available'
+  });
+  assert.equal(appManaged.status, 'error');
+  assert.match(appManaged.message, /SOL ya fue gestionada en la aplicación/i);
+});
+
 test('SAMM dispatch reader joins TEMP report fields to approved requests by OTT', () => {
   const { context, spreadsheet, sessionEntries } = createRuntime();
   const token = 'samm-dispatch-temp-detail-session';
@@ -1793,6 +1838,43 @@ test('weekly SAMM imports preserve pending requests and their TEMP details', () 
     .getDataRange().getValues();
   assert.equal(storedRows.length, 4);
   assert.equal(storedRows.find(row => row[0] === 'OTT - 34918')[11], 'Finalizado');
+});
+
+test('SAMM dispatch reader imports repeated report tables and keeps the latest OTT/SOL values', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-repeated-table-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const source = writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 34918', sol: '15000' })
+  ]);
+  const updatedRow = samOtsRow({
+    ott: 'OTT - 34918',
+    sol: '15000',
+    estadoOt: 'Recibido a Satisfaccion',
+    estadoSol: 'Despachado'
+  });
+  updatedRow[2] = 'Cliente actualizado';
+  updatedRow[6] = 'Regional nueva';
+  source.getRange(25, 1, 2, 23).setValues([
+    source.getRange(1, 1, 1, 23).getValues()[0],
+    updatedRow
+  ]);
+
+  const result = response(context.doPost({
+    postData: { contents: JSON.stringify({ action: 'obtener_despachos_samm', token }) }
+  }));
+
+  assert.equal(result.status, 'success');
+  assert.equal(result.data.aprobadas.length, 0);
+  assert.equal(result.data.despachadas[0].cliente, 'Cliente actualizado');
+  assert.equal(result.data.despachadas[0].regional, 'Regional nueva');
+  const history = spreadsheet.getSheetByName(context.CONFIG.samOtsHistorySheet);
+  assert.equal(history.getLastRow(), 2);
+  assert.equal(history.getRange(2, 3).getValue(), 'Cliente actualizado');
+  assert.equal(history.getRange(2, 12).getValue(), 'Despachado');
+  const exportSheet = spreadsheet.getSheetByName(context.CONFIG.dispatchHistoryExportSheet);
+  assert.equal(exportSheet.getRange(2, 1).getValue(), '15000');
+  assert.equal(exportSheet.getRange(2, 2).getValue(), 'Regional nueva');
 });
 
 test('SAMM dispatch analytics summarizes monthly percentages, regional SOLs, management time, and app users', () => {
@@ -2051,7 +2133,7 @@ test('SAMM dispatch batch registers equipment under one report and keeps each po
   }));
   writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
     samOtsRow({ ott: 'OTT - 100', sol: '15000', puesto: 'Sucursal Norte' }),
-    samOtsRow({ ott: 'OTT - 101', sol: '15001', puesto: 'Sucursal Sur' })
+    samOtsRow({ ott: 'OTT - 101', sol: '15000', puesto: 'Sucursal Sur' })
   ]);
   context.equipmentSheet_().getRange(2, 1, 2, context.CONFIG.equipmentHeaders.length).setValues([
     ['phone-first', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315130', 'BODEGA'],
@@ -2064,7 +2146,7 @@ test('SAMM dispatch batch registers equipment under one report and keeps each po
     fechaLote: '2026-12-15',
     asignaciones: [
       { ott: 'OTT - 100', sol: '15000', idEquipo: 'phone-first', puesto: 'Sucursal Norte' },
-      { ott: 'OTT - 101', sol: '15001', idEquipo: 'phone-second', puesto: 'Sucursal Sur' }
+      { ott: 'OTT - 101', sol: '15000', idEquipo: 'phone-second', puesto: 'Sucursal Sur' }
     ]
   });
 
