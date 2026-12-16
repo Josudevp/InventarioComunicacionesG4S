@@ -52,16 +52,22 @@ export function groupSamDispatchReports(dispatches) {
     dispatches.forEach(dispatch => {
         if (!dispatch.idLote) return;
         const idLote = String(dispatch.idLote);
-        let report = reports.get(idLote);
+        const fechaLote = dispatch.fechaLote || '';
+        const registradoPor = dispatch.registradoPor || '';
+        const reportKey = fechaLote && registradoPor
+            ? `daily:${fechaLote}:${registradoPor.toLocaleLowerCase()}`
+            : `batch:${idLote}`;
+        let report = reports.get(reportKey);
         if (!report) {
             report = {
                 idLote,
-                fechaLote: dispatch.fechaLote || '',
+                reportKey,
+                fechaLote,
                 records: [],
                 regionales: new Set(),
                 usuarios: new Set()
             };
-            reports.set(idLote, report);
+            reports.set(reportKey, report);
         }
         report.records.push(dispatch);
         if (dispatch.regional) report.regionales.add(dispatch.regional);
@@ -164,10 +170,16 @@ export function createSamDispatchEmail(report) {
         '',
         ...signature
     ].join('\n');
-    const htmlTable = `<table border="1" cellspacing="0" cellpadding="4"><thead><tr>${headers
-        .map(header => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${rows
-        .map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-    const html = `<div><p>Buenos días,</p><p>Cordial Saludo,</p><p>${escapeHtml(intro)}</p>${htmlTable}<p>${signature
+    const tableStyle = 'width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;border:1px solid #d1d5db;';
+    const headerStyle = 'background-color:#dbeafe;color:#1e3a8a;text-align:left;padding:9px 10px;border:1px solid #93c5fd;font-weight:700;';
+    const htmlTable = `<table style="${tableStyle}" cellspacing="0" cellpadding="0"><thead><tr>${headers
+        .map(header => `<th style="${headerStyle}">${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${rows
+        .map((row, rowIndex) => {
+            const background = rowIndex % 2 ? '#f3f6fa' : '#ffffff';
+            const cellStyle = `background-color:${background};color:#1f2937;padding:8px 10px;border:1px solid #d1d5db;vertical-align:top;`;
+            return `<tr>${row.map(cell => `<td style="${cellStyle}">${escapeHtml(cell)}</td>`).join('')}</tr>`;
+        }).join('')}</tbody></table>`;
+    const html = `<div style="font-family:Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;"><p>Buenos días,</p><p>Cordial Saludo,</p><p>${escapeHtml(intro)}</p>${htmlTable}<p>${signature
         .map(escapeHtml).join('<br>')}</p></div>`;
 
     return { text, html };

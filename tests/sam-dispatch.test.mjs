@@ -53,6 +53,18 @@ test('dispatch reports group persisted rows by batch and omit ungrouped legacy r
   assert.deepEqual(reports[0].regionales, ['Centro', 'Norte']);
 });
 
+test('dispatch reports combine same-day batches by operator but keep other days separate', () => {
+  const reports = groupSamDispatchReports([
+    { id: 'dispatch-1', idLote: 'batch-1', fechaLote: '2026-12-15', registradoPor: 'Ana' },
+    { id: 'dispatch-2', idLote: 'batch-2', fechaLote: '2026-12-15', registradoPor: 'ana' },
+    { id: 'dispatch-3', idLote: 'batch-3', fechaLote: '2026-12-16', registradoPor: 'Ana' }
+  ]);
+
+  assert.equal(reports.length, 2);
+  assert.equal(reports[0].records.length, 1);
+  assert.equal(reports[1].records.length, 2);
+});
+
 test('dispatch workbook includes today and successful dispatch details', () => {
   const rows = createSamDispatchWorkbookRows([{
     record: {
@@ -92,12 +104,22 @@ test('dispatch email copies the requested template with a formatted table', () =
       linea: 'Tiene',
       modelo: 'MOTO G23',
       imei: '354696572315130'
+    }, {
+      sol: '15001',
+      cliente: 'Otro cliente',
+      puesto: 'Sucursal Sur',
+      regional: 'Centro',
+      linea: 'No tiene',
+      modelo: 'MOTO G24',
+      imei: '354696572315131'
     }]
   });
 
-  assert.match(email.text, /1 dispositivo con destino a la regional Centro, el día 15\/12\/2026/);
+  assert.match(email.text, /2 dispositivos con destino a la regional Centro, el día 15\/12\/2026/);
   assert.match(email.text, /SOL\tCliente\tPuesto\tRegional\tLínea\tModelo\tIMEI/);
   assert.match(email.text, /Por favor su colaboración con el VoBo/);
   assert.match(email.html, /<table/);
+  assert.match(email.html, /background-color:#dbeafe;color:#1e3a8a/);
+  assert.match(email.html, /background-color:#f3f6fa/);
   assert.match(email.html, /&lt;Cliente&gt;/);
 });

@@ -185,6 +185,7 @@ function doPost(e) {
     if (action === "obtener_equipos") return getEquipment_(session);
     if (action === "obtener_despachos_samm") return getSamEquipmentDispatchData_(session);
     if (action === "registrar_despacho_samm") return registerSamEquipmentDispatch_(data, session);
+    if (action === "registrar_despachos_samm") return registerSamEquipmentDispatchBatch_(data, session);
     if (action === "obtener_radios") return getRadios_(session);
     if (action === "importar_radios_excel") return importRadiosWorkbook_(data, session);
     if (action === "registrar_radio") return registerRadio_(data, session);
@@ -3396,6 +3397,17 @@ function getSamEquipmentDispatchData_(session) {
   var dispatches = dispatchRows.slice(1).filter(function(row) {
     return clean_(row[0], 100);
   }).map(publicEquipmentDispatchRecord_);
+  var sourceByRequest = Object.create(null);
+  source.records.forEach(function(record) {
+    sourceByRequest[samOtsIdentityKey_(record)] = record;
+  });
+  dispatches.forEach(function(dispatch) {
+    if (dispatch.puesto) return;
+    var sourceRecord = sourceByRequest[samOtsIdentityKey_(dispatch)];
+    if (sourceRecord) {
+      dispatch.puesto = publicSamOtsRecord_(sourceRecord, ottDetails.byOtt).puesto;
+    }
+  });
   var dispatchHistory = summarizeCellularDispatchHistory_(source.records, dispatches);
   syncCellularDispatchExportSheet_(dispatchHistory);
   var analytics = summarizeSamOtsDispatchAnalytics_(source.records, dispatches);
@@ -3732,7 +3744,7 @@ function samOtsManagementPeriod_(record, fallbackCloseDate) {
   };
 }
 
-function registerSamEquipmentDispatch_(data, session) {
+function registerSamEquipmentDispatch_(data, session, batchContext) {
   var ott = clean_(data.ott, 100);
   var sol = clean_(data.sol, 50);
   var equipmentId = clean_(data.idEquipo, 100);
@@ -3740,12 +3752,16 @@ function registerSamEquipmentDispatch_(data, session) {
   if (!/^[A-Za-z0-9_-]+$/.test(batchId)) batchId = "";
   var batchDate = clean_(data.fechaLote, 10);
   var assignedLine = clean_(data.linea, 100);
+  var assignedPosition = clean_(data.puesto, 200);
   if (!ott || !sol || !equipmentId) throw new Error("Selecciona una OT/SOL aprobada y un IMEI disponible");
 
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var source = readSamOtsSource_(true);
+    var source = batchContext && batchContext.source
+      ? batchContext.source
+      : readSamOtsSource_(true);
+    if (batchContext) batchContext.source = source;
     var request = source.records.find(function(record) {
       return record.ott === ott && record.sol === sol &&
         normalizeSamOtsStatus_(record.estadoSol) === "aprobado" &&
@@ -3812,7 +3828,7 @@ function registerSamEquipmentDispatch_(data, session) {
       batchId,
       batchDate,
       sheetText_(assignedLine, 100),
-      request.puesto || request.motivoServicio || ""
+      sheetText_(assignedPosition || request.puesto || request.motivoServicio || "", 200)
     ];
 
     equipmentHistorySheet_();
@@ -3821,8 +3837,10 @@ function registerSamEquipmentDispatch_(data, session) {
     var registeredDispatches = dispatchSheet.getDataRange().getValues().slice(1)
       .filter(function(dispatchRow) { return clean_(dispatchRow[0], 100); })
       .map(publicEquipmentDispatchRecord_);
-    syncCellularDispatchExportSheet_(
-      summarizeCellularDispatchHistory_(source.records, registeredDispatches));
+    if (!batchContext || !batchContext.deferExport) {
+      syncCellularDispatchExportSheet_(
+        summarizeCellularDispatchHistory_(source.records, registeredDispatches));
+    }
 
     var previousStatus = canonicalEquipmentStatus_(equipmentMatch.values[5]);
     var updatedEquipmentRow = equipmentMatch.values.slice(0, CONFIG.equipmentHeaders.length);
@@ -3855,6 +3873,55 @@ function registerSamEquipmentDispatch_(data, session) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function registerSamEquipmentDispatchBatch_(data, session) {
+  if (!Array.isArray(data.asignaciones) || !data.asignaciones.length) {
+    throw new Error("Selecciona al menos una asignación para registrar.");
+  }
+  var batchId = clean_(data.idLote, 100);
+  if (!/^[A-Za-z0-9_-]+$/.test(batchId)) {
+    throw new Error("El identificador del lote no es válido.");
+  }
+
+  var batchContext = { deferExport: true, source: null };
+  var results = [];
+  var succeeded = false;
+  data.asignaciones.forEach(function(assignment) {
+    try {
+      var registration = registerSamEquipmentDispatch_({
+        ott: assignment && assignment.ott,
+        sol: assignment && assignment.sol,
+        idEquipo: assignment && assignment.idEquipo,
+        linea: assignment && assignment.linea,
+        puesto: assignment && assignment.puesto,
+        idLote: batchId,
+        fechaLote: data.fechaLote
+      }, session, batchContext);
+      var result = JSON.parse(registration.getContent());
+      if (result.status === "success") succeeded = true;
+      results.push(result);
+    } catch (error) {
+      results.push({
+        status: "error",
+        message: error.message || String(error)
+      });
+    }
+  });
+
+  if (succeeded) {
+    var dispatchSheet = equipmentDispatchSheet_();
+    var registeredDispatches = dispatchSheet.getDataRange().getValues().slice(1)
+      .filter(function(row) { return clean_(row[0], 100); })
+      .map(publicEquipmentDispatchRecord_);
+    syncCellularDispatchExportSheet_(
+      summarizeCellularDispatchHistory_(batchContext.source.records, registeredDispatches));
+  }
+
+  return json_({
+    status: "success",
+    data: { resultados: results }
+  });
 }
 
 function readSamOtsInput_() {

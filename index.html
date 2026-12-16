@@ -483,11 +483,15 @@
                     </div>
                     <p id="sam-dispatch-reports-feedback" class="reports-feedback" role="status" aria-live="polite"></p>
                 </section>
-                <section id="monthly-expense-reports" class="dashboard-panel dashboard-insights-panel" aria-labelledby="monthly-expense-reports-title">
-                    <div class="dashboard-panel-heading">
-                        <div>
-                            <h2 id="monthly-expense-reports-title">Gastos mensuales estimados</h2>
-                            <p>Entradas confirmadas y vidrios instalados por reparación, valorados por accesorio.</p>
+                <section id="monthly-expense-reports" class="dashboard-panel dashboard-insights-panel monthly-expense-dashboard" aria-labelledby="monthly-expense-reports-title">
+                    <div class="dashboard-panel-heading monthly-expense-heading">
+                        <div class="monthly-expense-heading-copy">
+                            <span class="monthly-expense-heading-icon" aria-hidden="true"><i class="fa-solid fa-chart-pie"></i></span>
+                            <div>
+                                <p class="monthly-expense-eyebrow">CONTROL MENSUAL · COP</p>
+                                <h2 id="monthly-expense-reports-title">Gastos por accesorio</h2>
+                                <p>Entradas confirmadas y vidrios por reparación, valorados con el costo actual del catálogo.</p>
+                            </div>
                         </div>
                         <a class="btn-secondary monthly-expense-config-link" href="#repair-cost-settings" hidden>Configurar tarifas de reparación</a>
                     </div>
@@ -496,7 +500,7 @@
                         <p>Se incluyen las entradas de inventario confirmadas, asignadas al mes de su fecha. Las recepciones parciales se reparten entre meses según cada entrada y las unidades pendientes no se cuentan. Además, por cada celular reparado y devuelto en buen estado se estima un vidrio correspondiente; estos se identifican como vidrio por reparación y se suman al accesorio del catálogo que corresponda. Los accesorios se valoran con el costo actual del catálogo cuando existe. Los importes son estimados, no pagos ni facturas.</p>
                     </details>
                     <div class="monthly-expense-controls">
-                        <label>Mes
+                        <label for="monthly-expense-month-filter">Mes
                             <select id="monthly-expense-month-filter" disabled><option value="">Cargando...</option></select>
                         </label>
                         <button type="button" class="btn-secondary" id="monthly-expense-refresh"><i class="fa-solid fa-rotate"></i> Actualizar gastos</button>
@@ -537,7 +541,7 @@
                         </div>
                         <div class="catalog-table-wrap">
                             <table class="catalog-table insight-table monthly-expense-table">
-                                <thead><tr><th>SKU</th><th>Accesorio</th><th>Unidades</th><th>Origen de unidades</th><th>Costo actual catálogo</th><th>Subtotal estimado</th><th>Origen del costo</th><th>Justificación</th></tr></thead>
+                                <thead><tr><th scope="col">SKU</th><th scope="col">Accesorio</th><th scope="col">Unidades</th><th scope="col">Origen de unidades</th><th scope="col">Costo actual catálogo</th><th scope="col">Subtotal estimado</th><th scope="col">Origen del costo</th><th scope="col">Justificación</th></tr></thead>
                                 <tbody id="monthly-expense-table-body"><tr><td colspan="8" class="insight-empty">Cargando gastos del inventario y reparaciones.</td></tr></tbody>
                             </table>
                         </div>

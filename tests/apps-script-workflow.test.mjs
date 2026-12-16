@@ -260,7 +260,9 @@ function createRuntime() {
     },
     ContentService: {
       MimeType: { JSON: 'application/json' },
-      createTextOutput(content) { return { content, setMimeType() { return this; } }; }
+      createTextOutput(content) {
+        return { content, getContent() { return content; }, setMimeType() { return this; } };
+      }
     }
   };
   runInNewContext(code, context, { filename: 'Code.gs' });
@@ -2038,6 +2040,71 @@ test('SAMM dispatch registration archives only an available phone and preserves 
   assert.equal(refreshed.data.despachos[0].idLote, 'batch-2026-12-15');
   assert.equal(refreshed.data.despachos[0].linea, 'Tiene');
   assert.equal(refreshed.data.despachos[0].puesto, 'Sucursal Norte');
+});
+
+test('SAMM dispatch batch registers equipment under one report and keeps each position', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-batch-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  const post = payload => response(context.doPost({
+    postData: { contents: JSON.stringify({ ...payload, token }) }
+  }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 100', sol: '15000', puesto: 'Sucursal Norte' }),
+    samOtsRow({ ott: 'OTT - 101', sol: '15001', puesto: 'Sucursal Sur' })
+  ]);
+  context.equipmentSheet_().getRange(2, 1, 2, context.CONFIG.equipmentHeaders.length).setValues([
+    ['phone-first', '2026-10-01', 'MOTO G23', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315130', 'BODEGA'],
+    ['phone-second', '2026-10-01', 'MOTO G24', '', 'BUEN ESTADO', 'Disponible', 'op', new Date(), 'op', '354696572315131', 'BODEGA']
+  ]);
+
+  const result = post({
+    action: 'registrar_despachos_samm',
+    idLote: 'batch-2026-12-15',
+    fechaLote: '2026-12-15',
+    asignaciones: [
+      { ott: 'OTT - 100', sol: '15000', idEquipo: 'phone-first', puesto: 'Sucursal Norte' },
+      { ott: 'OTT - 101', sol: '15001', idEquipo: 'phone-second', puesto: 'Sucursal Sur' }
+    ]
+  });
+
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.data.resultados.map(item => item.status), ['success', 'success']);
+  const dispatches = spreadsheet.getSheetByName(context.CONFIG.equipmentDispatchesSheet);
+  assert.equal(dispatches.getLastRow(), 3);
+  assert.deepEqual(dispatches.getRange(2, 20, 2, 1).getValues(), [
+    ['batch-2026-12-15'],
+    ['batch-2026-12-15']
+  ]);
+  assert.deepEqual(dispatches.getRange(2, 23, 2, 1).getValues(), [
+    ['Sucursal Norte'],
+    ['Sucursal Sur']
+  ]);
+});
+
+test('SAMM dispatch reader fills missing saved positions from the matching OT history', () => {
+  const { context, spreadsheet, sessionEntries } = createRuntime();
+  const token = 'samm-dispatch-position-fallback-session';
+  sessionEntries.set(context.sessionKey_(token), JSON.stringify({ usuario: 'operador', rol: 'usuario' }));
+  writeSamOtsSource(spreadsheet, context.CONFIG.samOtsSheet, [
+    samOtsRow({ ott: 'OTT - 100', sol: '15000', puesto: 'Sucursal Norte' })
+  ]);
+  const dispatches = context.equipmentDispatchSheet_();
+  const savedDispatch = Array(context.CONFIG.equipmentDispatchHeaders.length).fill('');
+  savedDispatch[0] = 'dispatch-existing';
+  savedDispatch[4] = 'OTT - 100';
+  savedDispatch[5] = '15000';
+  savedDispatch[19] = 'batch-existing';
+  savedDispatch[20] = '2026-12-15';
+  savedDispatch[22] = '';
+  dispatches.getRange(2, 1, 1, savedDispatch.length).setValues([savedDispatch]);
+
+  const result = response(context.doPost({
+    postData: { contents: JSON.stringify({ action: 'obtener_despachos_samm', token }) }
+  }));
+
+  assert.equal(result.status, 'success');
+  assert.equal(result.data.despachos[0].puesto, 'Sucursal Norte');
 });
 
 test('SAMM dispatch registration rejects cancelled or non-approved requests and unavailable phones', () => {

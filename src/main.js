@@ -3682,9 +3682,9 @@ import {
                     <td>${window.escapeHtml(report.usuarios.join(', ') || '—')}</td>
                     <td>
                         <button type="button" class="btn-secondary" data-sam-dispatch-report-download
-                            data-report-id="${window.escapeHtml(report.idLote)}">Descargar Excel</button>
+                            data-report-id="${window.escapeHtml(report.reportKey)}">Descargar Excel</button>
                         <button type="button" class="btn-secondary" data-sam-dispatch-report-email
-                            data-report-id="${window.escapeHtml(report.idLote)}">Copiar correo</button>
+                            data-report-id="${window.escapeHtml(report.reportKey)}">Copiar correo</button>
                     </td>
                 </tr>`).join('')
                 : '<tr><td colspan="5">Todavía no hay reportes de despachos guardados.</td></tr>';
@@ -3969,7 +3969,7 @@ import {
                 '[data-sam-dispatch-report-download], [data-sam-dispatch-report-email]'
             );
             if (!button) return;
-            const report = samDispatchReportBatches.find(item => item.idLote === button.dataset.reportId);
+            const report = samDispatchReportBatches.find(item => item.reportKey === button.dataset.reportId);
             if (!report) {
                 window.mostrarAlerta('No se encontró el reporte de despacho seleccionado. Actualiza Reportes.', 'error');
                 return;
@@ -4199,7 +4199,8 @@ import {
         document.getElementById('samm-dispatch-form').addEventListener('submit', async event => {
             event.preventDefault();
             const assignments = [...selectedSamOts.entries()];
-            if (!assignments.length || assignments.some(([, assignment]) => !assignment.idEquipo)) return;
+            if (samDispatchSubmitting || !assignments.length ||
+                assignments.some(([, assignment]) => !assignment.idEquipo)) return;
 
             samDispatchSubmitting = true;
             document.getElementById('samm-dispatch-refresh').disabled = true;
@@ -4213,36 +4214,52 @@ import {
                 : `sam-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
             const batchDate = reportFileDate();
             const registeredBy = sessionStorage.getItem('g4sLoggedUser') || '';
-            for (const [key, assignment] of assignments) {
-                try {
-                    const response = await apiRequest({
-                        action: 'registrar_despacho_samm',
+            try {
+                const response = await apiRequest({
+                    action: 'registrar_despachos_samm',
+                    idLote: batchId,
+                    fechaLote: batchDate,
+                    asignaciones: assignments.map(([, assignment]) => ({
                         ott: assignment.record.ott,
                         sol: assignment.record.sol,
                         idEquipo: assignment.idEquipo,
-                        idLote: batchId,
-                        fechaLote: batchDate,
-                        linea: assignment.linea || ''
-                    });
-                    const result = await response.json();
-                    if (result.status !== 'success') {
-                        throw new Error(result.message || 'No se pudo registrar el despacho');
+                        linea: assignment.linea || '',
+                        puesto: assignment.record.puesto || ''
+                    }))
+                });
+                const result = await response.json();
+                if (result.status !== 'success') {
+                    throw new Error(result.message || 'No se pudieron registrar las asignaciones');
+                }
+                if (!Array.isArray(result.data?.resultados) ||
+                    result.data.resultados.length !== assignments.length) {
+                    throw new Error('La respuesta del servidor no coincide con las asignaciones enviadas.');
+                }
+                assignments.forEach(([key, assignment], index) => {
+                    const outcome = result.data.resultados[index];
+                    if (outcome.status === 'success') {
+                        selectedSamOts.delete(key);
+                        successfulAssignments.push({
+                            record: assignment.record,
+                            equipment: (samDispatchData?.equiposDisponibles || [])
+                                .find(item => item.id === assignment.idEquipo),
+                            dispatch: outcome.data || {},
+                            linea: assignment.linea || ''
+                        });
+                        succeeded++;
+                    } else {
+                        const message = outcome.message || 'No se pudo registrar el despacho';
+                        assignment.error = message;
+                        failedAssignments.push({ assignment, message });
                     }
-                    selectedSamOts.delete(key);
-                    successfulAssignments.push({
-                        record: assignment.record,
-                        equipment: (samDispatchData?.equiposDisponibles || [])
-                            .find(item => item.id === assignment.idEquipo),
-                        dispatch: result.data || {},
-                        linea: assignment.linea || ''
-                    });
-                    persistSamDispatchSelection();
-                    succeeded++;
-                } catch (error) {
-                    console.error(`Error al registrar despacho para ${assignment.record.ott}:`, error);
+                });
+                persistSamDispatchSelection();
+            } catch (error) {
+                console.error('Error al registrar el lote de despachos SAMM:', error);
+                assignments.forEach(([, assignment]) => {
                     assignment.error = error.message;
                     failedAssignments.push({ assignment, message: error.message });
-                }
+                });
             }
             renderSamDispatchSelection();
 
@@ -4733,14 +4750,14 @@ import {
             const tbody = document.getElementById('monthly-expense-table-body');
             tbody.innerHTML = filteredAccessoryDetails.length
                 ? filteredAccessoryDetails.map(item => `<tr>
-                    <td><strong>${window.escapeHtml(item.idArticulo || '—')}</strong></td>
-                    <td>${window.escapeHtml(item.referencia)}</td>
-                    <td>${Number(item.cantidad).toLocaleString('es-CO')}</td>
-                    <td>${window.escapeHtml(item.origenGasto || 'Entrada registrada')}</td>
-                    <td>${Number(item.costoUnitario) > 0 ? monthlyExpenseCurrency.format(item.costoUnitario) : 'Sin costo'}</td>
-                    <td>${Number(item.costoUnitario) > 0 ? monthlyExpenseCurrency.format(item.valorTotal) : 'Pendiente de valoración'}</td>
-                    <td>${item.fuenteCosto === 'catalogo_actual' ? 'Costo actual del catálogo' : 'Sin costo registrado'}</td>
-                    <td><button type="button" class="btn-secondary monthly-expense-justification" data-expense-justification="${monthlyExpenseData.detalle.indexOf(item)}">Ver justificación</button></td>
+                    <td data-label="SKU"><strong>${window.escapeHtml(item.idArticulo || '—')}</strong></td>
+                    <td data-label="Accesorio">${window.escapeHtml(item.referencia)}</td>
+                    <td data-label="Unidades">${Number(item.cantidad).toLocaleString('es-CO')}</td>
+                    <td data-label="Origen de unidades">${window.escapeHtml(item.origenGasto || 'Entrada registrada')}</td>
+                    <td data-label="Costo actual catálogo">${Number(item.costoUnitario) > 0 ? monthlyExpenseCurrency.format(item.costoUnitario) : 'Sin costo'}</td>
+                    <td data-label="Subtotal estimado">${Number(item.costoUnitario) > 0 ? monthlyExpenseCurrency.format(item.valorTotal) : 'Pendiente de valoración'}</td>
+                    <td data-label="Origen del costo">${item.fuenteCosto === 'catalogo_actual' ? 'Costo actual del catálogo' : 'Sin costo registrado'}</td>
+                    <td data-label="Justificación"><button type="button" class="btn-secondary monthly-expense-justification" data-expense-justification="${monthlyExpenseData.detalle.indexOf(item)}">Ver justificación</button></td>
                 </tr>`).join('')
                 : `<tr><td colspan="8" class="insight-empty">${accessoryDetails.length
                     ? 'No hay registros para el origen seleccionado.'

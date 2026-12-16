@@ -2191,17 +2191,45 @@
     @apply mt-5;
   }
 
+  .monthly-expense-heading {
+    @apply mb-4 items-center;
+  }
+
+  .monthly-expense-heading-copy {
+    @apply flex min-w-0 items-center gap-3;
+  }
+
+  .monthly-expense-heading-icon {
+    @apply flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-xl text-sky-700;
+  }
+
+  .monthly-expense-eyebrow {
+    @apply mb-1 text-[10px] font-extrabold tracking-[.16em] text-sky-700;
+  }
+
+  #monthly-expense-reports .monthly-expense-heading h2 {
+    @apply text-xl font-extrabold leading-tight text-slate-900;
+  }
+
+  #monthly-expense-reports .monthly-expense-heading p:last-child {
+    @apply mt-1 max-w-3xl text-sm leading-relaxed text-slate-500;
+  }
+
   .monthly-expense-controls {
-    @apply mt-4 grid grid-cols-[minmax(180px,1fr)_auto] items-end gap-3;
+    @apply mt-4 grid grid-cols-[minmax(180px,1fr)_auto] items-end gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3;
   }
 
   .monthly-expense-controls label {
-    @apply grid min-w-0 content-start gap-1 text-xs font-bold text-slate-600;
+    @apply grid min-w-0 content-start gap-1.5 text-xs font-bold text-slate-600;
   }
 
   .monthly-expense-controls input,
   .monthly-expense-controls select {
-    @apply min-w-0 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm font-medium text-slate-900;
+    @apply min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 shadow-sm;
+  }
+
+  #monthly-expense-refresh {
+    @apply m-0 min-h-11 rounded-lg px-4 font-bold;
   }
 
   .monthly-expense-config-link {
@@ -2209,15 +2237,15 @@
   }
 
   .monthly-expense-method {
-    @apply mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600;
+    @apply mt-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600;
   }
 
   .monthly-expense-method summary {
-    @apply cursor-pointer font-semibold text-slate-700;
+    @apply cursor-pointer font-bold text-slate-700 marker:text-sky-600;
   }
 
   .monthly-expense-method p {
-    @apply mb-1 mt-2 text-xs leading-relaxed;
+    @apply mb-1 mt-3 max-w-5xl text-xs leading-relaxed;
   }
 
   .monthly-expense-kpis {
@@ -2334,12 +2362,14 @@
 
   .monthly-expense-table-wrap {
     @apply mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm;
+    box-shadow: 0 12px 30px rgb(15 23 42 / 5%);
   }
 
   .monthly-expense-table-wrap .catalog-table-wrap {
     max-height: 460px;
     overflow: auto;
     border-color: #dbe3ee;
+    border-radius: .75rem;
     scrollbar-gutter: stable;
   }
 
@@ -2354,6 +2384,12 @@
   #monthly-expense-reports .monthly-expense-table td {
     padding: .8rem 1rem;
     vertical-align: middle;
+  }
+
+  #monthly-expense-reports .monthly-expense-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
   }
 
   #monthly-expense-reports .monthly-expense-table th:nth-child(1),
@@ -2437,7 +2473,7 @@
   }
 
   .monthly-expense-missing-list li {
-    @apply flex flex-wrap items-center justify-between gap-2 rounded-md border border-current/15 bg-white/70 px-3 py-2;
+    @apply flex flex-wrap items-center justify-between gap-2 rounded-lg border border-current/15 bg-white/70 px-3 py-2;
   }
 
   .monthly-expense-missing-list .btn-secondary {
@@ -3783,6 +3819,10 @@
     @apply grid-cols-2;
   }
 
+  .monthly-accessory-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .monthly-expense-chart-grid {
     @apply grid-cols-1;
   }
@@ -4158,6 +4198,59 @@
   :root[data-theme="dark"] #app-screen .dashboard-insights-panel,
   :root[data-theme="dark"] #app-screen .supplier-lead-kpis article {
     @apply border-slate-700 bg-[#151b2b];
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-heading-icon {
+    @apply bg-sky-950/70 text-sky-300;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-eyebrow {
+    @apply text-sky-300;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-heading p:last-child {
+    @apply text-slate-400;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-method,
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-controls,
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-table-wrap {
+    @apply border-slate-700 bg-slate-900/70 text-slate-300;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-method summary,
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-controls label,
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-table-wrap h3 {
+    @apply text-slate-200;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-controls select,
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-origin-control select {
+    @apply border-slate-600 bg-slate-950 text-slate-100;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-filter-total {
+    @apply border border-emerald-800 bg-emerald-950/70 text-emerald-200;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-table-wrap .catalog-table-wrap {
+    @apply border-slate-700 bg-[#151b2b];
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-table tbody tr:nth-child(even) td {
+    background-color: #1e293b;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-table tbody tr:hover td {
+    background-color: #26364d;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-table td:nth-child(6) {
+    color: #5eead4;
+  }
+
+  :root[data-theme="dark"] #monthly-expense-reports .monthly-expense-missing-list li {
+    @apply border-slate-700 bg-slate-800 text-slate-200;
   }
 
   :root[data-theme="dark"] #app-screen .reports-heading p,
@@ -5028,6 +5121,16 @@
       font-size: .65rem;
       font-weight: 800;
       line-height: 1.35;
+    }
+
+    #monthly-expense-reports .monthly-expense-table tbody td:nth-child(n) {
+      width: auto !important;
+      text-align: left;
+    }
+
+    #monthly-expense-reports .monthly-expense-table tbody td:nth-child(6) {
+      color: #0f766e;
+      font-weight: 800;
     }
 
     #app-screen table:has(tbody td[data-label]) tbody td > *,
